@@ -226,3 +226,5 @@ data/silver/
 data/gold/benchmark/
 data/quarantine/
 *.pdf
+
+.DS_Store
