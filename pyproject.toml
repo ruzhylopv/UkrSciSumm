@@ -3,5 +3,6 @@ name = "ukrscisumm"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
+    "pymupdf>=2.0",
     "requests>=2.34.2",
 ]
