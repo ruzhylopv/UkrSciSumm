@@ -15,9 +15,7 @@ https://ekhnuir.karazin.ua/handle/123456789/12205
 https://ekhnuir.karazin.ua/handle/123456789/16690
 https://ekhnuir.karazin.ua/handle/123456789/15852
 https://ekhnuir.karazin.ua/handle/123456789/15851
-<<<<<<< Updated upstream
 https://ekhnuir.karazin.ua/handle/123456789/16515
-=======
 https://ekhnuir.karazin.ua/handle/123456789/16515
 https://ekhnuir.karazin.ua/handle/123456789/15120
 https://ekhnuir.karazin.ua/handle/123456789/29774
@@ -73,4 +71,3 @@ https://hdl.handle.net/11300/27833
 https://hdl.handle.net/11300/24723
 https://hdl.handle.net/11300/24725
 http://hdl.handle.net/11300/9571
->>>>>>> Stashed changes
