@@ -9,8 +9,9 @@ Original PDFs exactly as downloaded, one folder per document: `bronze/{doc_id}/d
 
 ## /silver — extracted and structured text
 Normalized text with the recovered document structure:
-- `dis.json` — annotation (UK/EN), table of contents, introduction, chapters (`title`, `headings`, `body`, `conclusions`), general conclusions;
-- `aref.json` — general characteristic, per-chapter summaries, numbered conclusions, annotation;
+- `dissertation.json` — annotation (UK/EN), table of contents, introduction, chapters (`n`, `title`, `headings`, `body`, `conclusions`), general conclusions, bounds of the bibliography and appendices;
+- `autoreferat.json` — general characteristic, per-chapter summaries, numbered conclusions, list of publications, annotations (UK/RU/EN);
+- every section keeps its bounds: page range and character offsets into the clean pages joined with `\n` (`ukrscisumm.storage.read_text`). Reviews are out of scope for now;
 - `diagnostics.json` — extractor/parser version, encoding fixes applied, Cyrillic ratio, number of chapters found in each document.
 
 ## /gold — analysis-ready data

@@ -27,3 +27,16 @@ def read_pages(path, limit=None):
     if not os.path.exists(path): return []
     with open(path, encoding='utf-8') as f:
         return [json.loads(l) for l in islice(f, limit)]
+
+
+PAGE_JOIN = '\n'
+
+
+def read_text(path):
+    """The whole document as one string: page texts joined with PAGE_JOIN. Returns (text, starts), where starts[n - 1]
+    is the offset of page n. Character offsets in dissertation.json / autoreferat.json point into this string."""
+    pages = [p['text'] for p in read_pages(path)]
+    starts, pos = [], 0
+    for t in pages:
+        starts.append(pos); pos += len(t) + len(PAGE_JOIN)
+    return PAGE_JOIN.join(pages), starts
