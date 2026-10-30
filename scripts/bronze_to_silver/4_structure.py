@@ -19,18 +19,17 @@ Autoreferat: general_characteristic (+ the stated number of chapters), main_cont
   Chapter summaries start at «У першому розділі», «Другий розділ ‒», «У розділі 3»; with no such markers, at a line
   that starts with the dissertation's chapter title.
 
-Quarantine: no chapters or no general conclusions in the dissertation, no conclusions in the autoreferat, or the
-number of chapters found in the dissertation differs from the number the autoreferat states.
+Nothing is quarantined here: step 5 (5_diagnostics.py) checks the result and flags documents that are not ready for
+gold, so a document the parser gets wrong stays in silver to look at. A parsing error is recorded in diagnostics.json.
 
 Output:
   silver/{doc_id}/dissertation.json
   silver/{doc_id}/autoreferat.json
-  silver/{doc_id}/diagnostics.json   key "structure": what was found, chapter counts, warnings
-  quarantine/{doc_id}.json           stage "structure"
+  silver/{doc_id}/diagnostics.json   key "structure": parser version, what was found, chapter counts, warnings
 """
 import bisect, os, re
-from ukrscisumm.pipeline import layers, parse_args, quarantine, silver_docs, update_diagnostics
-from ukrscisumm.storage import load, read_text, save
+from ukrscisumm.pipeline import layers, parse_args, silver_docs, update_diagnostics
+from ukrscisumm.storage import read_text, save
 from ukrscisumm.text import squash
 
 PARSER = 'structure/1'
@@ -225,7 +224,7 @@ def parse_toc(doc, lo, hi):
         line = doc.lines[i][1].strip()
         if not line: continue
         if buf and toc_kind(line)[0] != 'other': flush(None)  # a new entry starts, the previous had no page
-        m = re.match(r'^(.*?)(?:\s*[.…_·]{2,}\s*|\s+)(\d{1,3})$', line)
+        m = re.match(r'^(.*?)(?:\s*[.…_·]+\s*|\s+)(\d{1,3})$', line)  # also «дослідження.51», «Вступ…… .33»
         if m and not re.fullmatch(r'розділ\s+\S+', m.group(1).strip(), re.I):
             buf.append(m.group(1)); flush(int(m.group(2)))
         else: buf.append(line)
@@ -435,17 +434,6 @@ def parse_autoreferat(doc, dis_chapters):
 
 # ---------------------------------------------------------------- main
 
-def gate(dis, aref):
-    problems = []
-    if not dis['chapters']: problems.append('dissertation: no chapters found')
-    if not dis['conclusions']: problems.append('dissertation: no general conclusions')
-    if not aref['conclusions']: problems.append('autoreferat: no conclusions')
-    stated = aref['stated_chapters']
-    if dis['chapters'] and stated and stated != len(dis['chapters']):
-        problems.append(f"chapter count: {len(dis['chapters'])} in the dissertation, autoreferat states {stated}")
-    return '; '.join(problems) or None
-
-
 def summary(dis, aref, dis_warn, aref_warn):
     return {
         'parser': PARSER,
@@ -481,12 +469,12 @@ def main():
         try:
             dis, dis_warn = parse_dissertation(Doc(os.path.join(folder, 'dissertation.clean.jsonl')))
             aref, aref_warn = parse_autoreferat(Doc(os.path.join(folder, 'autoreferat.clean.jsonl')), dis['chapters'])
-            reason, diag = gate(dis, aref), summary(dis, aref, dis_warn, aref_warn)
+            diag = summary(dis, aref, dis_warn, aref_warn)
         except Exception as e:
-            reason, diag = f'structure parsing failed: {e!r}', {'parser': PARSER}
-        if reason:
-            quarantine(a.root, doc_id, 'structure', reason, {**load(os.path.join(folder, 'roles.json')), 'structure': diag})
-            bad += 1; print(f'{doc_id}: QUARANTINE ({reason})'); continue
+            for role in ('dissertation', 'autoreferat'):  # no stale output from an earlier run
+                if os.path.exists(path := os.path.join(folder, f'{role}.json')): os.remove(path)
+            update_diagnostics(silver, doc_id, 'structure', {'parser': PARSER, 'error': repr(e)})
+            bad += 1; print(f'{doc_id}: ERROR {e!r}'); continue
 
         head = {'doc_id': doc_id, 'parser': PARSER, 'offsets': 'characters in the clean pages joined with "\\n"'}
         save(os.path.join(folder, 'dissertation.json'), {**head, 'role': 'dissertation', **dis})
@@ -498,7 +486,7 @@ def main():
               f"{r['conclusion_items']} items, annot {r['annotations']}"
               + ''.join(f'\n  ! {w}' for w in d['warnings'] + r['warnings']))
         ok += 1
-    print(f'\n{ok} kept in silver, {bad} to quarantine')
+    print(f'\n{ok} parsed, {bad} failed')
 
 
 if __name__ == '__main__':

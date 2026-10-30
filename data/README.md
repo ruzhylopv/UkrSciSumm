@@ -12,14 +12,16 @@ Normalized text with the recovered document structure:
 - `dissertation.json` — annotation (UK/EN), table of contents, introduction, chapters (`n`, `title`, `headings`, `body`, `conclusions`), general conclusions, bounds of the bibliography and appendices;
 - `autoreferat.json` — general characteristic, per-chapter summaries, numbered conclusions, list of publications, annotations (UK/RU/EN);
 - every section keeps its bounds: page range and character offsets into the clean pages joined with `\n` (`ukrscisumm.storage.read_text`). Reviews are out of scope for now;
-- `diagnostics.json` — extractor/parser version, encoding fixes applied, Cyrillic ratio, number of chapters found in each document.
+- `diagnostics.json` — extractor/parser versions, SHA-256 of the input PDFs, encoding fixes applied, Cyrillic ratio, what the structure parser found and missed, and the `gate` before gold.
+
+The gate (step 5) requires a dissertation, extracted non-scanned text, at least 2 chapters and, with an autoreferat, one chapter summary per dissertation chapter. Documents that fail stay in silver, flagged, so the parser can be improved and rerun; gold takes only those that pass. `silver/_gate.md` lists the failures, chapter/summary mismatches first, with what was found on each side.
 
 ## /gold — analysis-ready data
 - `benchmark/pairs.jsonl` — aligned examples (chapter → summary, chapter → results, dissertation → annotation) with quality flags;
 - `analytics/*.parquet` — per-chapter and per-document metrics (length, compression, extractive coverage/density, baseline ROUGE) joined with metadata. **Contains no source text.**
 
 ## /quarantine
-Documents that failed a quality gate (e.g. a scanned PDF, too little Cyrillic, a chapter-count mismatch between the dissertation and the autoreferat), one JSON file per document with the reason.
+Documents that cannot be used at all (no dissertation/autoreferat pair, a scanned PDF, too little Cyrillic), one JSON file per document with the reason. Parsing problems are not quarantined: see the gate above.
 
 ## Copyright
 Dissertations and autoreferats are copyrighted works. `bronze/`, `silver/`, `gold/benchmark/` and `quarantine/` are kept local/private and excluded from Git. Only code, metadata, manual annotations and `gold/analytics` are versioned.
