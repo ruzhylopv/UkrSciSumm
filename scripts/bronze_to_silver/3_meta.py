@@ -1,7 +1,7 @@
 """Step 3: collect document metadata into silver/{doc_id}/meta.json.
 
 Usage:
-  python3 scripts/bronze_to_silver/3_meta.py [--root DIR]
+  uv run python scripts/bronze_to_silver/3_meta.py [--root DIR]
 
 Reads bronze/{doc_id}/item.json + collection.json and the first pages of the clean text from step 2. Safe to rerun.
 
@@ -20,87 +20,18 @@ Output:
   silver/{doc_id}/diagnostics.json   key "meta": missing fields, number of conflicts
 """
 import json, os, re
-from common import layers, load, parse_args, save, silver_docs, update_diagnostics
+from ukrscisumm.degrees import field_for_code, parse_council, parse_degree
+from ukrscisumm.pipeline import layers, parse_args, silver_docs, update_diagnostics
+from ukrscisumm.storage import load, read_pages, save
+from ukrscisumm.text import MONTHS, has_cyrillic, is_ukrainian, squash, strip_name, translit
 
 TITLE_PAGES = 3  # the title page and its back side; some PDFs start with a blank cover
-MONTHS = {m: i for i, m in enumerate(('січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня',
-                                      'вересня', 'жовтня', 'листопада', 'грудня'), 1)}
-LEVELS = {'кандидата': 'candidate', 'доктора': 'doctor', 'доктора філософії': 'phd'}
-
-# Specialty codes before 2016 (ВАК, «01.04.07»): the first two digits are the branch of science.
-BRANCHES_OLD = {
-    '01': 'фізико-математичні науки', '02': 'хімічні науки', '03': 'біологічні науки', '04': 'геологічні науки',
-    '05': 'технічні науки', '06': 'сільськогосподарські науки', '07': 'історичні науки', '08': 'економічні науки',
-    '09': 'філософські науки', '10': 'філологічні науки', '11': 'географічні науки', '12': 'юридичні науки',
-    '13': 'педагогічні науки', '14': 'медичні науки', '15': 'фармацевтичні науки', '16': 'ветеринарні науки',
-    '17': 'мистецтвознавство', '18': 'архітектура', '19': 'психологічні науки', '20': 'військові науки',
-    '21': 'національна безпека', '22': 'соціологічні науки', '23': 'політичні науки',
-    '24': 'фізичне виховання та спорт', '25': 'державне управління', '26': 'культурологія',
-    '27': 'соціальні комунікації',
-}
-# Specialties since 2016 («091 Біологія»): the first two digits are the field of knowledge.
-BRANCHES_NEW = {
-    '01': 'Освіта/Педагогіка', '02': 'Культура і мистецтво', '03': 'Гуманітарні науки', '04': 'Богослов’я',
-    '05': 'Соціальні та поведінкові науки', '06': 'Журналістика', '07': 'Управління та адміністрування',
-    '08': 'Право', '09': 'Біологія', '10': 'Природничі науки', '11': 'Математика та статистика',
-    '12': 'Інформаційні технології', '13': 'Механічна інженерія', '14': 'Електрична інженерія',
-    '15': 'Автоматизація та приладобудування', '16': 'Хімічна та біоінженерія', '17': 'Електроніка та телекомунікації',
-    '18': 'Виробництво та технології', '19': 'Архітектура та будівництво', '20': 'Аграрні науки та продовольство',
-    '21': 'Ветеринарна медицина', '22': 'Охорона здоров’я', '23': 'Соціальна робота', '24': 'Сфера обслуговування',
-    '25': 'Воєнні науки, національна безпека, безпека державного кордону', '26': 'Цивільна безпека', '27': 'Транспорт',
-    '28': 'Публічне управління та адміністрування', '29': 'Міжнародні відносини',
-}
-
-# Official Ukrainian transliteration (КМУ 2010); the first value is for the start of a word.
-TRANSLIT = {
-    'а': 'a', 'б': 'b', 'в': 'v', 'г': 'h', 'ґ': 'g', 'д': 'd', 'е': 'e', 'є': ('ye', 'ie'), 'ж': 'zh', 'з': 'z',
-    'и': 'y', 'і': 'i', 'ї': ('yi', 'i'), 'й': ('y', 'i'), 'к': 'k', 'л': 'l', 'м': 'm', 'н': 'n', 'о': 'o',
-    'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u', 'ф': 'f', 'х': 'kh', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh',
-    'щ': 'shch', 'ь': '', 'ю': ('yu', 'iu'), 'я': ('ya', 'ia'), "'": '', '’': '', 'ʼ': '',
-}
-
 SPECIALTY_OLD = re.compile(r'(\d{2}\.\d{2}\.\d{2})')
 SPECIALTY_NEW = re.compile(r'(?:спеціальн\w*|^)\s*[:–—-]?\s*(\d{3})\b', re.I | re.M)
-DEGREE = re.compile(r'(кандидата|доктора)\s+(філософії|[\w-]+\s+наук)', re.I)
-COUNCIL = re.compile(r'\b([ДКС]Ф?)\s*(\d{2}\.\d{3}\.\d{2,3})')
 
 
 def field(value, provenance, source):
     return {'value': value, 'provenance': provenance, 'source': source} if value not in (None, '', []) else None
-
-
-def squash(text): return ' '.join(text.split())
-
-
-def strip_name(s):
-    """Trim dashes, punctuation and quotes around a name, keeping quotes that are part of it («Полтавський …»)."""
-    s = re.sub(r'^[\s:–—-]+|[\s.,;]+$', '', s)
-    for o, c in (('«', '»'), ('“', '”'), ('„', '“'), ('"', '"')):
-        if s.startswith(o) and s.endswith(c) and s.count(o) + s.count(c) <= 2: s = s[1:-1]
-        elif s.startswith(o) and s.count(c) < s.count(o): s = s[1:]
-        elif s.endswith(c) and s.count(o) < s.count(c): s = s[:-1]
-    return s.strip(' .,;')
-
-
-def nominative(degree_field):
-    """«фізико-математичних наук» -> «фізико-математичні науки» (the citation uses the genitive)."""
-    return re.sub(r'(\w)их\b', r'\1і', degree_field.lower()).replace('наук', 'науки').replace('наукии', 'науки')
-
-
-def translit(text):
-    words = []
-    for w in re.findall(r"[\w'’ʼ]+", text.lower()):
-        out = []
-        for i, c in enumerate(w):
-            t = TRANSLIT.get(c, c)
-            if c == 'г' and i and w[i - 1] == 'з': t = 'gh'  # «зг» -> «zgh», not «zh»
-            out.append(t[0 if i == 0 else 1] if isinstance(t, tuple) else t)
-        words.append(''.join(out))
-    return ' '.join(words)
-
-
-def first(meta_values):
-    return next((v['value'] for v in meta_values if v), None)
 
 
 # ---------------------------------------------------------------- repository
@@ -109,17 +40,14 @@ def dc(item, key):
     return [v['value'].strip() for v in item.get('metadata', {}).get(key, []) if (v.get('value') or '').strip()]
 
 
-def is_ukrainian(s): return bool(re.search(r'[іїєґІЇЄҐ]', s)) or not re.search(r'[ыэъё]', s, re.I) and bool(re.search(r'[а-я]', s, re.I))
-
-
 def from_repository(item, coll):
     r = {}
     titles = dc(item, 'dc.title')
     r['title'] = field(titles[0].rstrip('. ') if titles else None, 'repository', 'dc.title')
-    en = [t for t in dc(item, 'dc.title.alternative') if not re.search(r'[а-яіїє]', t, re.I)]
+    en = [t for t in dc(item, 'dc.title.alternative') if not has_cyrillic(t)]
     r['title_en'] = field(en[0].rstrip('. ') if en else None, 'repository', 'dc.title.alternative')
     authors = dc(item, 'dc.contributor.author')
-    uk = [a for a in authors if re.search(r'[а-яіїє]', a, re.I) and is_ukrainian(a)]
+    uk = [a for a in authors if is_ukrainian(a)]
     r['author'] = field((uk or authors or [None])[0], 'repository', 'dc.contributor.author')
     subjects = dc(item, 'dc.subject')
     r['keywords'] = field([s for s in subjects if not s.startswith('Research Subject Categories')], 'repository', 'dc.subject')
@@ -133,12 +61,9 @@ def from_repository(item, coll):
     r['year_issued'] = field(int(issued[:4]) if re.match(r'\d{4}', issued) else None, 'repository', 'dc.date.issued')
 
     cit = squash((dc(item, 'dc.identifier.citation') or [''])[0])
-    m = DEGREE.search(cit)
-    if m:
-        r['degree_level'] = field(LEVELS['доктора філософії' if m.group(2).lower() == 'філософії' else m.group(1).lower()],
-                                  'repository', 'dc.identifier.citation')
-        if m.group(2).lower() != 'філософії':
-            r['degree_field'] = field(nominative(m.group(2)), 'repository', 'dc.identifier.citation')
+    level, degree_field = parse_degree(cit)
+    r['degree_level'] = field(level, 'repository', 'dc.identifier.citation')
+    r['degree_field'] = field(degree_field, 'repository', 'dc.identifier.citation')
     m = re.search(r'спеціальн\w*\s+(\d{2}\.\d{2}\.\d{2}|\d{3})\s*(.*?)(?=\s*[/(]|\s+[–-]\s+Харків|$)', cit, re.I)
     if m:
         r['specialty_code'] = field(m.group(1), 'repository', 'dc.identifier.citation')
@@ -147,21 +72,13 @@ def from_repository(item, coll):
     r['year_citation'] = field(int(m.group(1)) if m else None, 'repository', 'dc.identifier.citation')
 
     name = squash(coll.get('name') or '')
-    m = COUNCIL.search(name)
-    r['council'] = field(f'{m.group(1)} {m.group(2)}' if m else None, 'repository', 'collection.json name')
+    r['council'] = field(parse_council(name), 'repository', 'collection.json name')
     m = re.search(r'\(([^)]+)\)', name)
     r['council_field'] = field(m.group(1).lower() if m else None, 'repository', 'collection.json name')
     return r
 
 
 # ---------------------------------------------------------------- pdf
-
-def read_pages(silver, doc_id, role):
-    path = os.path.join(silver, doc_id, f'{role}.clean.jsonl')
-    if not os.path.exists(path): return []
-    with open(path, encoding='utf-8') as f:
-        return [json.loads(l) for _, l in zip(range(TITLE_PAGES), f)]
-
 
 def specialty_on(text):
     for line in text.split('\n'):
@@ -210,7 +127,7 @@ def from_pdf(silver, doc_id, surname):
     found = {k: [] for k in ('specialty_code', 'specialty_name', 'defense_date', 'defense_year_line', 'council',
                              'done_at', 'author_full', 'degree_level', 'degree_field', 'year_title_page')}
     for role in ('autoreferat', 'dissertation'):
-        pages = read_pages(silver, doc_id, role)
+        pages = read_pages(os.path.join(silver, doc_id, f'{role}.clean.jsonl'), TITLE_PAGES)
         for p in pages:
             text, flat, src = p['text'], squash(p['text']), f"{role} p.{p['page']}"
             code, name = specialty_on(text)
@@ -220,17 +137,14 @@ def from_pdf(silver, doc_id, surname):
             date, year = defense_on(flat)
             if date: found['defense_date'].append(field(date, 'pdf', src))
             if year: found['defense_year_line'].append(field(year, 'pdf', src))
-            m = re.search(r'спеціалізованої\s+вченої\s+ради\s+' + COUNCIL.pattern, flat)
-            if m: found['council'].append(field(f'{m.group(1)} {m.group(2)}', 'pdf', src))
+            found['council'].append(field(parse_council(flat, r'спеціалізованої\s+вченої\s+ради\s+'), 'pdf', src))
             done = done_at_on(flat)
             if done: found['done_at'].append(field(done, 'pdf', src))
             full = full_name_on(text, surname)
             if full: found['author_full'].append(field(full, 'pdf', src))
-            m = re.search(r'ступеня\s+' + DEGREE.pattern, flat, re.I)
-            if m:
-                phd = m.group(2).lower() == 'філософії'
-                found['degree_level'].append(field(LEVELS['доктора філософії' if phd else m.group(1).lower()], 'pdf', src))
-                if not phd: found['degree_field'].append(field(nominative(m.group(2)), 'pdf', src))
+            level, degree_field = parse_degree(flat, r'ступеня\s+')
+            found['degree_level'].append(field(level, 'pdf', src))
+            found['degree_field'].append(field(degree_field, 'pdf', src))
             if p is pages[0]:
                 y = title_year_on(text)
                 if y: found['year_title_page'].append(field(y, 'pdf', src))
@@ -269,12 +183,8 @@ def build(doc_id, item, coll, silver):
     meta['done_at'] = pick('done_at', pdf['done_at'][:1], conflicts)
 
     code = (meta['specialty_code'] or {}).get('value')
-    if code and '.' in code:
-        meta['field'] = field(BRANCHES_OLD.get(code[:2]), 'derived', f'specialty_code {code} (ВАК branch {code[:2]})')
-    elif code:
-        meta['field'] = field(BRANCHES_NEW.get(code[:2]), 'derived', f'specialty_code {code} (field of knowledge {code[:2]})')
-    else:
-        meta['field'] = None
+    branch, how = field_for_code(code)
+    meta['field'] = field(branch, 'derived', how)
 
     # Defense year: the defense date, else the year on the defense line, else the title page, else the repository.
     years = [*(pdf['defense_date'][:1] or pdf['defense_year_line'][:1]), *pdf['year_title_page'],

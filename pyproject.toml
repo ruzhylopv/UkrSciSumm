@@ -6,3 +6,7 @@ dependencies = [
     "pymupdf>=2.0",
     "requests>=2.34.2",
 ]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

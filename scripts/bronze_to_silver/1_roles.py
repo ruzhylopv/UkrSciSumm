@@ -1,7 +1,7 @@
 """Step 1: assign a role to every file in each bronze document.
 
 Usage:
-  python3 scripts/bronze_to_silver/1_roles.py [--root DIR]
+  uv run python scripts/bronze_to_silver/1_roles.py [--root DIR]
 
 This is the first step, so every run rebuilds {root}/silver/ and {root}/quarantine/ from scratch
 (both are derived from bronze only). Rerun the later steps after it.
@@ -17,11 +17,13 @@ A document goes to quarantine unless it has exactly one dissertation and exactly
 Output:
   silver/{doc_id}/roles.json     per-file role, the signal that decided it, every signal's vote, page count
   quarantine/{doc_id}.json       reason + the same per-file roles
-Requires: pip install pymupdf
+Requires: uv sync (installs pymupdf and the ukrscisumm package from src/)
 """
 import os, re, shutil, sys
 import pymupdf
-from common import layers, load, parse_args, quarantine, save
+from ukrscisumm.pipeline import layers, parse_args, quarantine
+from ukrscisumm.storage import load, save
+from ukrscisumm.text import squash, unspace
 
 ROLES = ('dissertation', 'autoreferat', 'review', 'other')
 MIN_TITLE_CHARS = 100  # a page with less text is a scan or blank cover, not a usable title page
@@ -45,12 +47,6 @@ def match(patterns, text):
     return None
 
 
-def squash(text):
-    """Collapse whitespace and undo letter-spacing like «А В Т О Р Е Ф Е Р А Т»."""
-    text = ' '.join(text.split())
-    return re.sub(r'(?<!\w)(?:\w ){3,}\w(?!\w)', lambda m: m.group(0).replace(' ', ''), text)
-
-
 def by_pages(n):
     if n is None: return None
     if 16 <= n <= 40: return 'autoreferat'
@@ -61,7 +57,7 @@ def by_pages(n):
 def title_page(doc):
     for i, page in enumerate(doc):
         if i >= 3: break
-        text = squash(page.get_text())
+        text = unspace(squash(page.get_text()))
         if len(text) >= MIN_TITLE_CHARS: return text
     return None
 

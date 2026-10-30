@@ -1,9 +1,10 @@
-"""Shared paths and I/O for the bronze -> silver steps.
+"""Data layers and the plumbing shared by pipeline steps.
 
-Every step reads the previous step's output from silver/{doc_id}/. A step that rejects a document writes
-quarantine/{doc_id}.json and removes silver/{doc_id}/, so later steps never see it.
+Every bronze -> silver step reads the previous step's output from silver/{doc_id}/. A step that rejects a document
+writes quarantine/{doc_id}.json and removes silver/{doc_id}/, so later steps never see it.
 """
-import argparse, json, os, shutil
+import argparse, os, shutil
+from .storage import load, save
 
 DATA_ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data'))
 
@@ -22,17 +23,6 @@ def silver_docs(silver):
     """doc_ids that survived every step so far (they have roles.json)."""
     if not os.path.isdir(silver): return []
     return sorted(d for d in os.listdir(silver) if os.path.exists(os.path.join(silver, d, 'roles.json')))
-
-
-def load(path):
-    with open(path, encoding='utf-8') as f:
-        return json.load(f)
-
-
-def save(path, obj):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'w', encoding='utf-8') as f:
-        json.dump(obj, f, ensure_ascii=False, indent=1)
 
 
 def update_diagnostics(silver, doc_id, key, value):

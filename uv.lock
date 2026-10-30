@@ -394,7 +394,7 @@ wheels = [
 [[package]]
 name = "ukrscisumm"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "pymupdf" },
     { name = "requests" },

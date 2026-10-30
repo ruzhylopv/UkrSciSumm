@@ -1,7 +1,7 @@
 """Step 2: extract the text of the dissertation and the autoreferat page by page and run quality checks.
 
 Usage:
-  python3 scripts/bronze_to_silver/2_texts.py [--root DIR]
+  uv run python scripts/bronze_to_silver/2_texts.py [--root DIR]
 
 Reads silver/{doc_id}/roles.json from step 1 and the PDFs from bronze/{doc_id}/. Safe to rerun: it overwrites its
 own outputs. Documents it quarantines are removed from silver, so rerun step 1 to bring them back.
@@ -19,53 +19,20 @@ Output:
   quarantine/{doc_id}.json               stage "text", reason, roles + the text diagnostics
 Requires: pdftotext from poppler (brew install poppler)
 """
-import json, os, re, statistics, subprocess
+import os, re, statistics
 from collections import Counter
-from common import layers, load, parse_args, quarantine, silver_docs, update_diagnostics
+from ukrscisumm.glyphs import fix_glyphs, is_broken
+from ukrscisumm.pdf import pdftotext
+from ukrscisumm.pipeline import layers, parse_args, quarantine, silver_docs, update_diagnostics
+from ukrscisumm.storage import load, write_pages
+from ukrscisumm.text import cyrillic_ratio
 
 TEXT_ROLES = ('dissertation', 'autoreferat')
 MIN_PAGE_CHARS = 200    # median non-space chars per page below this = scanned PDF
 MIN_CYRILLIC = 0.5      # share of Cyrillic among letters
-MIN_BROKEN = 3          # a page is glyph-broken if it has at least this many shifted letters and more than real Cyrillic
 EDGE_LINES = 3          # how many lines at the top/bottom of a page can hold a header or footer
 HEADER_SHARE = 0.3      # a top/bottom line repeated on this share of pages is a running header/footer
-
-# Some fonts map Cyrillic to codepoints 0x1D6 below the real ones (а U+0430 -> ɚ U+025A); Ukrainian-only
-# letters and the Symbol font's Greek have their own offsets. Seen in ekhnuir-13880/dis_Bliznuk.pdf.
-SHIFTED = range(0x023A, 0x027A)  # -> А..я
-GLYPH_EXTRAS = {
-    'ȯ': 'Є', 'ȱ': 'І', 'Ȳ': 'Ї', 'ʈ': 'Ґ', 'ɽ': 'є', 'ɿ': 'і', 'ʀ': 'ї', 'ʉ': 'ґ', 'ɺ': 'ё', 'ʋ': '№',
-    'ǻ': 'Δ', 'ȕ': 'β', 'Ȗ': 'γ', 'ș': 'θ', 'Ȝ': 'λ', 'ȝ': 'μ', 'Ȟ': 'ν', 'ĳ': 'φ', 'ʌ': 'π',
-}
-GLYPH_TABLE = {**{c: chr(c + 0x1D6) for c in SHIFTED}, **{ord(k): v for k, v in GLYPH_EXTRAS.items()}}
 PAGE_NUMBER = re.compile(r'^[-–—\s]*\d{1,4}[-–—\s]*$')
-
-
-def is_cyrillic(c): return 'Ѐ' <= c <= 'ӿ'
-def is_shifted(c): return ord(c) in SHIFTED or c in GLYPH_EXTRAS
-
-
-def cyrillic_ratio(text):
-    letters = [c for c in text if c.isalpha()]
-    return sum(map(is_cyrillic, letters)) / (len(letters) or 1)
-
-
-def is_broken(page):
-    """References and English pages mix healthy Latin with broken Cyrillic, so compare against Cyrillic only."""
-    shifted = sum(map(is_shifted, page))
-    return shifted >= MIN_BROKEN and shifted > sum(map(is_cyrillic, page))
-
-
-def fix_glyphs(text):
-    """Undo the shifted-Cyrillic font mapping. Only call on pages detected as broken: the table is not reversible."""
-    return text.translate(GLYPH_TABLE)
-
-
-def pdftotext(path):
-    r = subprocess.run(['pdftotext', '-layout', '-enc', 'UTF-8', path, '-'], capture_output=True, text=True)
-    if r.returncode: raise RuntimeError(f'pdftotext exit {r.returncode}: {r.stderr.strip()[-300:]}')
-    pages = r.stdout.split('\f')
-    return pages[:-1] if pages and not pages[-1].strip() else pages  # output ends with a form feed
 
 
 def edge_key(line):
@@ -139,12 +106,6 @@ def text_stage(folder, files):
     return out, '; '.join(problems) or None
 
 
-def save_pages(path, pages):
-    with open(path, 'w', encoding='utf-8') as f:
-        for n, text in enumerate(pages, 1):
-            f.write(json.dumps({'page': n, 'text': text}, ensure_ascii=False) + '\n')
-
-
 def main():
     a = parse_args('Step 2: extract page-level text and run quality checks')
     bronze, silver, _ = layers(a.root)
@@ -162,8 +123,8 @@ def main():
 
         out = os.path.join(silver, doc_id)
         for role, (raw, clean, _) in texts.items():
-            save_pages(os.path.join(out, f'{role}.raw.jsonl'), raw)
-            save_pages(os.path.join(out, f'{role}.clean.jsonl'), clean)
+            write_pages(os.path.join(out, f'{role}.raw.jsonl'), raw)
+            write_pages(os.path.join(out, f'{role}.clean.jsonl'), clean)
         update_diagnostics(silver, doc_id, 'text', diag)
         notes = '; '.join(f"{r}: {d['pages']}p cyr={d['cyrillic_ratio']}"
                           + (f", glyphs fixed on {len(d['glyph_fixed_pages'])}p" if d['glyph_fixed_pages'] else '')
