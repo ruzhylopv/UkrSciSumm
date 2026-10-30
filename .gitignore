@@ -218,3 +218,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+
+data/bronze/
+data/silver/
+data/gold/benchmark/
+data/quarantine/
+*.pdf
