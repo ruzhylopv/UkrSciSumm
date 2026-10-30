@@ -1,9 +1,10 @@
-"""Build the silver layer from bronze. Step 1: assign a role to every file in each bronze document.
+"""Step 1: assign a role to every file in each bronze document.
 
 Usage:
-  python3 bronze_to_silver.py [--root DIR]
+  python3 scripts/bronze_to_silver/1_roles.py [--root DIR]
 
-Every run rebuilds {root}/silver/ and {root}/quarantine/ from scratch (both are derived from bronze only).
+This is the first step, so every run rebuilds {root}/silver/ and {root}/quarantine/ from scratch
+(both are derived from bronze only). Rerun the later steps after it.
 
 Roles: dissertation, autoreferat, review, other. Signals, most reliable first; the first one that answers wins:
   title   text of the title page (first page with real text): «Автореферат дисертації…», «Дисертація на здобуття…»,
@@ -18,10 +19,10 @@ Output:
   quarantine/{doc_id}.json       reason + the same per-file roles
 Requires: pip install pymupdf
 """
-import argparse, json, os, re, shutil, sys
+import os, re, shutil, sys
 import pymupdf
+from common import layers, load, parse_args, quarantine, save
 
-DATA_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
 ROLES = ('dissertation', 'autoreferat', 'review', 'other')
 MIN_TITLE_CHARS = 100  # a page with less text is a scan or blank cover, not a usable title page
 
@@ -112,26 +113,18 @@ def gate(files):
 def process(folder):
     doc_id = os.path.basename(folder)
     bs_path = os.path.join(folder, 'bitstreams.json')
-    desc = describe(json.load(open(bs_path, encoding='utf-8'))) if os.path.exists(bs_path) else {}
+    desc = describe(load(bs_path)) if os.path.exists(bs_path) else {}
     pdfs = sorted(f for f in os.listdir(folder) if f.lower().endswith('.pdf'))
     files = [classify(os.path.join(folder, f), desc.get(f, '')) for f in pdfs]
     counts, reason = gate(files)
     return doc_id, {'doc_id': doc_id, 'counts': counts, 'files': files}, reason
 
 
-def save(path, obj):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'w', encoding='utf-8') as f:
-        json.dump(obj, f, ensure_ascii=False, indent=1)
-
-
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('--root', default=os.path.normpath(DATA_ROOT))
-    a = ap.parse_args()
-    bronze, silver, quarantine = (os.path.join(a.root, d) for d in ('bronze', 'silver', 'quarantine'))
+    a = parse_args('Step 1: assign roles to bronze files')
+    bronze, silver, quarantine_dir = layers(a.root)
     if not os.path.isdir(bronze): sys.exit(f'no bronze layer at {bronze}')
-    for d in (silver, quarantine):
+    for d in (silver, quarantine_dir):
         shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
 
     ok = bad = 0
@@ -140,16 +133,16 @@ def main():
         if not os.path.isdir(folder): continue
         doc_id, result, reason = process(folder)
         roles = ', '.join(f"{r}={n}" for r, n in result['counts'].items() if n)
-        if reason:
-            save(os.path.join(quarantine, f'{doc_id}.json'), {'reason': reason, 'stage': 'roles', **result})
-            bad += 1; print(f'{doc_id}: QUARANTINE ({reason}) [{roles}]')
-        else:
-            save(os.path.join(silver, doc_id, 'roles.json'), result)
-            ok += 1; print(f'{doc_id}: ok [{roles}]')
         for f in result['files']:
             if f['conflict'] or f['error']:
                 print(f"  ! {f['file']}: role={f['role']} by {f['decided_by']}, votes={f['votes']}"
                       + (f", error={f['error']}" if f['error'] else ''))
+        if reason:
+            quarantine(a.root, doc_id, 'roles', reason, result)
+            bad += 1; print(f'{doc_id}: QUARANTINE ({reason}) [{roles}]')
+        else:
+            save(os.path.join(silver, doc_id, 'roles.json'), result)
+            ok += 1; print(f'{doc_id}: ok [{roles}]')
     print(f'\n{ok} to silver, {bad} to quarantine')
 
 
