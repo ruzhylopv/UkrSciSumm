@@ -26,6 +26,8 @@ Root settings:
 - `revision`: optional Hub commit, tag, or branch. Pin a commit for experiments.
 - `attn_implementation`: optional `sdpa` or `eager`.
 - `local_files_only`: default `false`; set `true` to require local artifacts.
+- `max_auto_output_tokens`: positive output cap required when `max_new_tokens` is
+  `None`; the Lapa configuration sets it to 4096.
 
 Generation settings belong in `[generation]`. Omitted values use
 `max_new_tokens=256` and `temperature=0.0`. Zero temperature selects greedy decoding;
@@ -41,8 +43,10 @@ temperature = 0.0
 ```
 
 In Python, use `max_new_tokens=None`. The backend subtracts the tokenized prompt
-length, including chat formatting, from the decoder's `max_position_embeddings`.
-It fails if that limit is missing or no space remains. It does not truncate input.
+length, including chat formatting, from the decoder's `max_position_embeddings`,
+then caps the result at `max_auto_output_tokens`. Without that explicit cap,
+automatic generation fails. Missing context metadata or exhausted context also fails.
+It does not truncate input.
 The effective budget is logged and returned as `GenerationResult.max_new_tokens`.
 This is a context limit, not a GPU memory estimate. EOS can stop generation earlier.
 
@@ -65,6 +69,12 @@ print(result.text)
 
 Construction does not load artifacts. `load()` initializes the model once and
 reports its device, dtype, and available revision. Reuse the instance sequentially.
+`prepare_tokenizer()` explicitly prepares only metadata and tokenizer/processor for
+preflight without model weights. `measure_prompt(messages)` includes native chat
+formatting; `count_tokens(text)` counts raw text without special tokens.
+The associated `TextTokenizer` capability exposes native `encode_text()` and
+`decode_tokens()` for chunking, with whitespace cleanup disabled. Neither operation
+loads model weights; tokenizer preparation remains explicit.
 Omit generation settings to use the configuration defaults. Results contain only
 the completion, model ID, token counts, and effective output budget.
 
@@ -73,6 +83,9 @@ Gemma 3 uses `Gemma3ForConditionalGeneration` with `AutoProcessor`; other suppor
 decoder-only models use `AutoModelForCausalLM` with `AutoTokenizer`. Gemma accepts
 an optional initial system turn, alternating user/assistant turns, and a final user
 turn. Custom remote code is disabled. Backend errors retain their original cause.
+Checkpoint generation presets are preserved; request parameters override only the
+requested length and decoding controls. Summarization orchestration lives in
+[summarization](../summarization/README.md).
 
 ## Remote CUDA run
 
