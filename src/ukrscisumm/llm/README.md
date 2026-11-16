@@ -1,0 +1,109 @@
+# LLM inference
+
+Python 3.14 and `uv`. Only text chat inference is implemented.
+
+## Development
+
+```bash
+uv sync --locked
+uv run --locked pytest
+```
+
+Tests use mocked runtimes and block network access. They need no GPU, Hugging Face
+credentials, model cache, or inference dependencies.
+
+## Configuration
+
+The default is [config/lapa.toml](../../../config/lapa.toml): Lapa v0.1.3, CUDA,
+BF16, SDPA, greedy decoding, and a 256-token output limit.
+
+Root settings:
+
+- `model_id`: Hub checkpoint ID or local directory; required.
+- `backend`: `huggingface`; currently the only backend.
+- `device`: `auto`, `cpu`, `mps`, `cuda`, or `cuda:N`; default `auto`.
+- `dtype`: `auto`, `bfloat16`, or `float32`; default `auto` preserves checkpoint precision.
+- `revision`: optional Hub commit, tag, or branch. Pin a commit for experiments.
+- `attn_implementation`: optional `sdpa` or `eager`.
+- `local_files_only`: default `false`; set `true` to require local artifacts.
+
+Generation settings belong in `[generation]`. Omitted values use
+`max_new_tokens=256` and `temperature=0.0`. Zero temperature selects greedy decoding;
+positive values enable sampling. Optional `top_p` and `top_k` require sampling;
+when omitted they apply no filtering.
+
+To use the remaining context as the output budget:
+
+```toml
+[generation]
+max_new_tokens = "auto"
+temperature = 0.0
+```
+
+In Python, use `max_new_tokens=None`. The backend subtracts the tokenized prompt
+length, including chat formatting, from the decoder's `max_position_embeddings`.
+It fails if that limit is missing or no space remains. It does not truncate input.
+The effective budget is logged and returned as `GenerationResult.max_new_tokens`.
+This is a context limit, not a GPU memory estimate. EOS can stop generation earlier.
+
+## API
+
+Run model inference only on a machine with enough memory:
+
+```python
+from ukrscisumm.llm import GenerationConfig, Message, create_llm, load_model_config
+
+settings = load_model_config("config/lapa.toml")
+llm = create_llm(settings)
+runtime = llm.load()
+result = llm.generate(
+    [Message("user", "Поясни одним реченням, що таке обробка природної мови.")],
+    GenerationConfig(max_new_tokens=None),
+)
+print(result.text)
+```
+
+Construction does not load artifacts. `load()` initializes the model once and
+reports its device, dtype, and available revision. Reuse the instance sequentially.
+Omit generation settings to use the configuration defaults. Results contain only
+the completion, model ID, token counts, and effective output budget.
+
+The backend owns loading, native chat templates, inference mode, and decoding.
+Gemma 3 uses `Gemma3ForConditionalGeneration` with `AutoProcessor`; other supported
+decoder-only models use `AutoModelForCausalLM` with `AutoTokenizer`. Gemma accepts
+an optional initial system turn, alternating user/assistant turns, and a final user
+turn. Custom remote code is disabled. Backend errors retain their original cause.
+
+## Remote CUDA run
+
+Install the inference extra on the execution machine. Check Linux ARM64 wheel and
+NVIDIA driver compatibility using the [PyTorch installation guide](https://pytorch.org/get-started/locally/).
+
+```bash
+uv sync --locked --extra inference
+uv run --locked --extra inference python -c \
+  'import torch; assert torch.cuda.is_available(); print(torch.__version__, torch.version.cuda, torch.cuda.get_device_name()); print(torch.cuda.is_bf16_supported(including_emulation=False))'
+uv run --locked --extra inference python scripts/smoke_test_lapa.py \
+  --run-model --max-new-tokens 64
+```
+
+Use `--max-new-tokens auto` for an automatic budget, or `--model-id` to change the
+checkpoint. Explicit CUDA requests fail if CUDA is unavailable. Check the runtime
+log for `cuda:N` and `torch.bfloat16`; inspect `nvidia-smi` during execution.
+The smoke test requires nonempty decoded output without the original prompt.
+
+Set `HF_HOME` or `HF_HUB_CACHE` before starting Python to choose persistent cache
+storage. If authentication is required, use `uv run --locked --extra inference hf auth login`
+or supply `HF_TOKEN` through the execution environment.
+
+For an offline server, run `hf download MODEL_ID --revision COMMIT` through
+`uv run --locked --extra inference` on an authorized staging machine. Copy the
+complete `HF_HUB_CACHE`, preserving snapshot symlinks and all weight shards.
+On the server, set `HF_HUB_OFFLINE=1` and add `--local-files-only --revision COMMIT`
+to the smoke command. Prepare Python dependencies separately for offline installation.
+
+Lapa's BF16 weights alone occupy roughly 24 GB; runtime allocations and KV cache
+require additional memory. Real Lapa loading, CUDA/BF16/SDPA execution, memory use,
+and Ukrainian output have not been verified on GH200. No local model downloads or
+execution were performed. LoRA, SFT, multimodal input, batching, serving, and
+summarization benchmarks are outside the current implementation.
