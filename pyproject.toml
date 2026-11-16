@@ -1,7 +1,7 @@
 [project]
 name = "ukrscisumm"
 version = "0.1.0"
-requires-python = ">=3.13"
+requires-python = ">=3.14"
 dependencies = [
     "pymupdf>=2.0",
     "requests>=2.34.2",
@@ -10,3 +10,19 @@ dependencies = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "black==26.5.1",
+    "flake8==7.3.0",
+    "isort==8.0.1",
+    "mdformat>=1.0.0",
+    "mdformat-frontmatter>=2.2.0",
+    "mdformat-gfm>=1.0.0",
+    "mdformat-list-padding",
+    "pre-commit>=4.7.0",
+    "ty>=0.0.103",
+]
+
+[tool.uv.sources]
+mdformat-list-padding = { path = "tools/mdformat-list-padding" }

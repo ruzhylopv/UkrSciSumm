@@ -1,0 +1,12 @@
+[project]
+name = "mdformat-list-padding"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = ["mdformat>=1.0.0"]
+
+[project.entry-points."mdformat.parser_extension"]
+list_padding = "mdformat_list_padding"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
