@@ -5,8 +5,11 @@ from ukrscisumm.llm.api import (
     LLMBackend,
     Message,
     ModelLoadError,
+    PromptMeasurement,
     Role,
     RuntimeInfo,
+    TextTokenizer,
+    TokenCounter,
     validate_messages,
 )
 from ukrscisumm.llm.config import ModelConfig, load_model_config
@@ -19,8 +22,11 @@ __all__ = [
     "Message",
     "ModelConfig",
     "ModelLoadError",
+    "PromptMeasurement",
     "Role",
     "RuntimeInfo",
+    "TextTokenizer",
+    "TokenCounter",
     "create_llm",
     "load_model_config",
     "validate_messages",

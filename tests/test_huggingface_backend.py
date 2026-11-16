@@ -49,11 +49,15 @@ def runtime() -> Iterator[MockRuntime]:
         is_encoder_decoder=False,
         dtype="bfloat16",
         _commit_hash="resolved-sha",
+        get_text_config=MagicMock(
+            return_value=SimpleNamespace(max_position_embeddings=32)
+        ),
     )
     transformers.GenerationConfig.side_effect = lambda **kwargs: SimpleNamespace(
         **kwargs
     )
     model = MagicMock()
+    model.config = transformers.AutoConfig.from_pretrained.return_value
     model.device = "cuda:0"
     model.dtype = "bfloat16"
     model.config.get_text_config.return_value = SimpleNamespace(
@@ -108,6 +112,31 @@ def test_loading_is_explicit_and_idempotent(runtime: MockRuntime) -> None:
     assert first.revision == "resolved-sha"
     runtime.transformers.Gemma3ForConditionalGeneration.from_pretrained.assert_called_once()
     runtime.model.eval.assert_called_once()
+
+
+@pytest.mark.parametrize("model_type", ["gemma3", "qwen3"])
+def test_text_tokenization_preserves_source_without_loading_weights(
+    runtime: MockRuntime, model_type: str
+) -> None:
+    """Expose native token operations to chunking without a runtime-specific object."""
+    from ukrscisumm.llm.huggingface import HuggingFaceBackend
+
+    runtime.transformers.AutoConfig.from_pretrained.return_value.model_type = model_type
+    backend = HuggingFaceBackend(ModelConfig("org/model"))
+    backend.prepare_tokenizer()
+    tokenizer = (
+        runtime.processor.tokenizer if model_type == "gemma3" else runtime.tokenizer
+    )
+    tokenizer.encode.return_value = [17, 23]
+    tokenizer.decode.return_value = "  E = mc²\n"
+    assert backend.encode_text("  E = mc²\n") == [17, 23]
+    assert backend.decode_tokens([17, 23]) == "  E = mc²\n"
+    tokenizer.encode.assert_called_once_with("  E = mc²\n", add_special_tokens=False)
+    tokenizer.decode.assert_called_once_with(
+        [17, 23], skip_special_tokens=False, clean_up_tokenization_spaces=False
+    )
+    runtime.transformers.Gemma3ForConditionalGeneration.from_pretrained.assert_not_called()
+    runtime.transformers.AutoModelForCausalLM.from_pretrained.assert_not_called()
 
 
 def test_load_passes_revision_precision_and_offline_settings(
@@ -315,7 +344,80 @@ def test_greedy_parameters_override_checkpoint_sampling(runtime: MockRuntime) ->
     assert arguments["return_dict_in_generate"] is False
     assert not {"temperature", "top_p", "top_k"} & arguments.keys()
     assert runtime.model.generation_config.eos_token_id == [1, 106]
-    assert not getattr(runtime.model.generation_config, "do_sample", False)
+    assert runtime.model.generation_config.do_sample is True
+    assert runtime.model.generation_config.top_k == 64
+
+
+def test_tokenizer_preparation_and_measurement_do_not_load_weights(
+    runtime: MockRuntime,
+) -> None:
+    """Measure native prompts on CPU before loading model weights."""
+    from ukrscisumm.llm.huggingface import HuggingFaceBackend
+
+    backend = HuggingFaceBackend(ModelConfig("org/model", device="cuda"))
+    runtime.torch.cuda.is_available.return_value = False
+    backend.prepare_tokenizer()
+    measurement = backend.measure_prompt([Message("user", "Текст")])
+    assert measurement.input_tokens == 4
+    assert measurement.context_limit == 32
+    assert measurement.revision == "resolved-sha"
+    runtime.transformers.Gemma3ForConditionalGeneration.from_pretrained.assert_not_called()
+    runtime.batch.to.assert_not_called()
+    runtime.processor.tokenizer.encode.return_value = [10, 11]
+    assert backend.count_tokens("Текст") == 2
+    runtime.processor.tokenizer.encode.assert_called_once_with(
+        "Текст", add_special_tokens=False
+    )
+
+
+def test_native_prompt_measurement_matches_generation(runtime: MockRuntime) -> None:
+    """Use identical chat formatting and preserve generation presets."""
+    from ukrscisumm.llm.huggingface import HuggingFaceBackend
+
+    backend = HuggingFaceBackend(ModelConfig("org/model"))
+    original_config = runtime.model.generation_config
+    backend.load()
+    messages = [Message("user", "Текст")]
+    measured = backend.measure_prompt(messages)
+    result = backend.generate(messages)
+    assert measured.input_tokens == result.input_tokens
+    calls = runtime.processor.apply_chat_template.call_args_list
+    assert calls[0] == calls[1]
+    assert runtime.model.generation_config is original_config
+
+
+def test_weight_loading_reuses_prepared_tokenizer(runtime: MockRuntime) -> None:
+    """Avoid repeated artifact initialization after tokenizer-only preflight."""
+    from ukrscisumm.llm.huggingface import HuggingFaceBackend
+
+    backend = HuggingFaceBackend(ModelConfig("org/model"))
+    backend.prepare_tokenizer()
+    backend.load()
+    runtime.transformers.AutoConfig.from_pretrained.assert_called_once()
+    runtime.transformers.AutoProcessor.from_pretrained.assert_called_once()
+
+
+def test_automatic_generation_requires_an_explicit_safety_cap(
+    runtime: MockRuntime,
+) -> None:
+    """Prevent unbounded automatic generation based on the architectural window alone."""
+    backend = create_llm(ModelConfig("org/model"))
+    backend.load()
+    with pytest.raises(GenerationError, match="max_auto_output_tokens"):
+        backend.generate(
+            [Message("user", "Текст")], GenerationConfig(max_new_tokens=None)
+        )
+    runtime.model.generate.assert_not_called()
+
+
+def test_automatic_generation_honors_output_cap(runtime: MockRuntime) -> None:
+    """Use the smaller of remaining context and configured automatic output budget."""
+    backend = create_llm(ModelConfig("org/model", max_auto_output_tokens=9))
+    backend.load()
+    result = backend.generate(
+        [Message("user", "Текст")], GenerationConfig(max_new_tokens=None)
+    )
+    assert result.max_new_tokens == 9
 
 
 @pytest.mark.parametrize("model_type", ["gemma3", "qwen3"])
@@ -325,7 +427,7 @@ def test_auto_budget_uses_decoder_context_and_formatted_input_length(
     """Subtract all native prompt tokens from the model's decoder context."""
     runtime.transformers.AutoConfig.from_pretrained.return_value.model_type = model_type
     runtime.model.config.max_position_embeddings = 999
-    backend = create_llm(ModelConfig("org/model"))
+    backend = create_llm(ModelConfig("org/model", max_auto_output_tokens=32))
     backend.load()
     with caplog.at_level("INFO"):
         response = backend.generate(
@@ -344,7 +446,11 @@ def test_auto_budget_is_recomputed_for_each_prepared_request(
 ) -> None:
     """Account for conversation history and template overhead on every call."""
     backend = create_llm(
-        ModelConfig("org/model", generation=GenerationConfig(max_new_tokens=None))
+        ModelConfig(
+            "org/model",
+            max_auto_output_tokens=32,
+            generation=GenerationConfig(max_new_tokens=None),
+        )
     )
     backend.load()
     backend.generate([Message("user", "Текст")])
@@ -371,7 +477,7 @@ def test_auto_budget_rejects_exhausted_context_before_device_transfer(
     runtime.model.config.get_text_config.return_value.max_position_embeddings = (
         context_limit
     )
-    backend = create_llm(ModelConfig("org/model"))
+    backend = create_llm(ModelConfig("org/model", max_auto_output_tokens=32))
     backend.load()
     with pytest.raises(GenerationError, match="no room|No room"):
         backend.generate(
@@ -390,7 +496,7 @@ def test_auto_budget_requires_valid_model_context_metadata(
         context_limit
     )
     runtime.processor.tokenizer.model_max_length = 10**30
-    backend = create_llm(ModelConfig("org/model"))
+    backend = create_llm(ModelConfig("org/model", max_auto_output_tokens=32))
     backend.load()
     with pytest.raises(GenerationError, match="max_position_embeddings"):
         backend.generate(

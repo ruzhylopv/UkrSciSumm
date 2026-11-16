@@ -10,6 +10,7 @@ from ukrscisumm.llm.api import (
     GenerationResult,
     Message,
     ModelLoadError,
+    PromptMeasurement,
     RuntimeInfo,
     validate_messages,
 )
@@ -30,6 +31,7 @@ class HuggingFaceBackend:
         self._torch: ModuleType | None = None
         self._model: Any = None
         self._processor: Any = None
+        self._checkpoint: Any = None
         self._runtime: RuntimeInfo | None = None
         self._is_gemma3 = False
 
@@ -63,6 +65,140 @@ class HuggingFaceBackend:
                 raise ModelLoadError("MPS was requested but is unavailable")
             device = "mps:0"
         return device
+
+    def prepare_tokenizer(self) -> None:
+        """Explicitly load checkpoint metadata and tokenizer/processor without model weights.
+
+        Reuse this preparation in load(). No accelerator is needed for token counting.
+        """
+        if self._processor is not None:
+            return
+        options = {
+            "revision": self._config.revision,
+            "local_files_only": self._config.local_files_only,
+            "trust_remote_code": False,
+        }
+        try:
+            transformers = importlib.import_module("transformers")
+            checkpoint = transformers.AutoConfig.from_pretrained(
+                self._config.model_id, **options
+            )
+            if checkpoint.is_encoder_decoder:
+                raise ValueError(
+                    "Only decoder-only chat checkpoints are currently supported"
+                )
+            is_gemma3 = checkpoint.model_type == "gemma3"
+            processor_class = (
+                transformers.AutoProcessor if is_gemma3 else transformers.AutoTokenizer
+            )
+            processor = processor_class.from_pretrained(
+                self._config.model_id, **options
+            )
+        except Exception as error:
+            raise ModelLoadError(
+                f"Could not prepare tokenizer for {self._config.model_id!r}: {error}. "
+                "Check uv sync --extra inference, checkpoint access and cache."
+            ) from error
+        self._checkpoint, self._processor, self._is_gemma3 = (
+            checkpoint,
+            processor,
+            is_gemma3,
+        )
+
+    def _prepare_inputs(self, messages: Sequence[Message]) -> Any:
+        validate_messages(messages)
+        if self._processor is None:
+            raise RuntimeError(
+                "Call prepare_tokenizer() or load() before token counting"
+            )
+        if self._is_gemma3:
+            self._validate_gemma_messages(messages)
+        chat = [
+            {
+                "role": message.role,
+                "content": (
+                    [{"type": "text", "text": message.content}]
+                    if self._is_gemma3
+                    else message.content
+                ),
+            }
+            for message in messages
+        ]
+        return self._processor.apply_chat_template(
+            chat,
+            add_generation_prompt=True,
+            tokenize=True,
+            return_dict=True,
+            return_tensors="pt",
+        )
+
+    def measure_prompt(self, messages: Sequence[Message]) -> PromptMeasurement:
+        """Measure the native prompt after explicit tokenizer preparation.
+
+        Args:
+            messages: Ordered text chat turns.
+
+        Returns:
+            Exact prompt length, decoder context capacity, checkpoint and revision.
+        """
+        inputs = self._prepare_inputs(messages)
+        context = getattr(
+            self._checkpoint.get_text_config(decoder=True),
+            "max_position_embeddings",
+            None,
+        )
+        return PromptMeasurement(
+            input_tokens=inputs["input_ids"].shape[-1],
+            context_limit=context if type(context) is int and context > 0 else None,
+            model_id=self._config.model_id,
+            revision=getattr(self._checkpoint, "_commit_hash", None)
+            or self._config.revision,
+        )
+
+    def count_tokens(self, text: str) -> int:
+        """Count raw text tokens without special tokens after tokenizer preparation.
+
+        Args:
+            text: Text to tokenize without normalization.
+
+        Returns:
+            Native tokenizer token count.
+        """
+        return len(self.encode_text(text))
+
+    def encode_text(self, text: str) -> list[int]:
+        """Encode raw source text after explicit tokenizer preparation.
+
+        Args:
+            text: Original text without chat formatting.
+
+        Returns:
+            Native token identifiers without added special tokens.
+        """
+        if self._processor is None:
+            raise RuntimeError(
+                "Call prepare_tokenizer() or load() before token counting"
+            )
+        tokenizer = self._processor.tokenizer if self._is_gemma3 else self._processor
+        return list(tokenizer.encode(text, add_special_tokens=False))
+
+    def decode_tokens(self, tokens: Sequence[int]) -> str:
+        """Decode source tokens without removing special tokens or cleaning whitespace.
+
+        Args:
+            tokens: Native token identifiers.
+
+        Returns:
+            Decoded source text, subject to the tokenizer's round-trip limitations.
+        """
+        if self._processor is None:
+            raise RuntimeError(
+                "Call prepare_tokenizer() or load() before token decoding"
+            )
+        tokenizer = self._processor.tokenizer if self._is_gemma3 else self._processor
+        return tokenizer.decode(
+            list(tokens), skip_special_tokens=False, clean_up_tokenization_spaces=False
+        )
 
     def load(self) -> RuntimeInfo:
         """Explicitly initialize the checkpoint once, preserving standard Hub auth and caching.
@@ -101,13 +237,8 @@ class HuggingFaceBackend:
             "trust_remote_code": False,
         }
         try:
-            checkpoint = transformers.AutoConfig.from_pretrained(
-                self._config.model_id, **artifact_options
-            )
-            if checkpoint.is_encoder_decoder:
-                raise ValueError(
-                    "Only decoder-only chat checkpoints are currently supported"
-                )
+            self.prepare_tokenizer()
+            checkpoint = self._checkpoint
             dtype = self._config.dtype
             native_dtype = getattr(checkpoint, "dtype", None)
             effective_dtype = native_dtype if dtype == "auto" else dtype
@@ -120,17 +251,11 @@ class HuggingFaceBackend:
                         raise ValueError(
                             f"{device} does not support native bfloat16 execution"
                         )
-            is_gemma3 = checkpoint.model_type == "gemma3"
+            is_gemma3 = self._is_gemma3
             model_class = (
                 transformers.Gemma3ForConditionalGeneration
                 if is_gemma3
                 else transformers.AutoModelForCausalLM
-            )
-            processor_class = (
-                transformers.AutoProcessor if is_gemma3 else transformers.AutoTokenizer
-            )
-            processor = processor_class.from_pretrained(
-                self._config.model_id, **artifact_options
             )
             model_options = {
                 **artifact_options,
@@ -147,11 +272,6 @@ class HuggingFaceBackend:
                 raise ValueError(
                     f"Requested {device}, but the model loaded on {model.device}"
                 )
-            model.generation_config = transformers.GenerationConfig(
-                bos_token_id=model.generation_config.bos_token_id,
-                eos_token_id=model.generation_config.eos_token_id,
-                pad_token_id=model.generation_config.pad_token_id,
-            )
             runtime = RuntimeInfo(
                 model_id=self._config.model_id,
                 device=str(model.device),
@@ -164,7 +284,7 @@ class HuggingFaceBackend:
                 f"Could not load {self._config.model_id!r} on {device}: {error}. "
                 "Check inference dependencies, checkpoint access/cache, and available memory."
             ) from error
-        self._torch, self._model, self._processor = torch, model, processor
+        self._torch, self._model = torch, model
         self._is_gemma3, self._runtime = is_gemma3, runtime
         logger.info("Loaded inference runtime: %s", runtime)
         return runtime
@@ -184,6 +304,10 @@ class HuggingFaceBackend:
     def _resolve_max_new_tokens(self, requested: int | None, input_tokens: int) -> int:
         if requested is not None:
             return requested
+        if self._config.max_auto_output_tokens is None:
+            raise ValueError(
+                "Automatic generation requires an explicit max_auto_output_tokens cap"
+            )
         text_config = self._model.config.get_text_config(decoder=True)
         context_limit = getattr(text_config, "max_position_embeddings", None)
         if type(context_limit) is not int or context_limit <= 0:
@@ -197,6 +321,7 @@ class HuggingFaceBackend:
                 f"Prompt uses {input_tokens} tokens with context limit {context_limit}; "
                 "no room remains for a completion. Shorten the input."
             )
+        budget = min(budget, self._config.max_auto_output_tokens)
         logger.info(
             "Automatic token budget: context_limit=%d input_tokens=%d max_new_tokens=%d",
             context_limit,
@@ -229,17 +354,6 @@ class HuggingFaceBackend:
         if self._is_gemma3:
             self._validate_gemma_messages(messages)
         generation = config if config is not None else self._config.generation
-        chat = [
-            {
-                "role": message.role,
-                "content": (
-                    [{"type": "text", "text": message.content}]
-                    if self._is_gemma3
-                    else message.content
-                ),
-            }
-            for message in messages
-        ]
         arguments: dict[str, object] = {
             "do_sample": generation.temperature > 0,
             "num_beams": 1,
@@ -254,13 +368,7 @@ class HuggingFaceBackend:
                 top_k=generation.top_k if generation.top_k is not None else 0,
             )
         try:
-            inputs = self._processor.apply_chat_template(
-                chat,
-                add_generation_prompt=True,
-                tokenize=True,
-                return_dict=True,
-                return_tensors="pt",
-            )
+            inputs = self._prepare_inputs(messages)
             input_tokens = inputs["input_ids"].shape[-1]
             max_new_tokens = self._resolve_max_new_tokens(
                 generation.max_new_tokens, input_tokens
