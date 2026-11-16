@@ -7,6 +7,14 @@ dependencies = [
     "requests>=2.34.2",
 ]
 
+[project.optional-dependencies]
+inference = [
+    "accelerate>=1.11,<2",
+    "pillow>=12,<13",
+    "torch>=2.9,<3",
+    "transformers>=5.23,<5.24",
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -21,8 +29,18 @@ dev = [
     "mdformat-gfm>=1.0.0",
     "mdformat-list-padding",
     "pre-commit>=4.7.0",
+    "pytest>=9,<10",
     "ty>=0.0.103",
 ]
 
 [tool.uv.sources]
 mdformat-list-padding = { path = "tools/mdformat-list-padding" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.black]
+target-version = ["py314"]
+
+[tool.isort]
+profile = "black"
