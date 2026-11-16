@@ -1,0 +1,12 @@
+strategy = "auto"
+max_context_tokens = 16384
+max_input_tokens = 12288
+safety_margin_tokens = 512
+chunk_tokens = 8192
+overlap_tokens = 256
+max_output_tokens = 1024
+map_output_tokens = 2048
+reduce_output_tokens = 1536
+temperature = 0.0
+max_reduce_levels = 5
+structured_retries = 1
