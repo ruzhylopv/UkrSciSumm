@@ -1,0 +1,299 @@
+from typing import Any
+
+from pydantic import BaseModel
+
+
+class FileReceipt(BaseModel):
+    """One downloaded file of a bronze item.
+
+    Attributes:
+        name: File name in the bronze folder.
+        bytes: File size.
+        sha256: SHA-256 of the file.
+        md5_ok: Whether the MD5 matches the repository checksum, None without a checksum.
+    """
+
+    name: str
+    bytes: int
+    sha256: str
+    md5_ok: bool | None
+
+
+class Receipt(BaseModel):
+    """What was fetched for a bronze item, from where and when; written last, so it marks a
+    finished fetch.
+
+    Attributes:
+        given_url: URL as given, possibly a hdl.handle.net link.
+        handle_url: Repository handle URL the given URL resolved to.
+        handle: Handle, {prefix}/{suffix}.
+        item_uuid: DSpace uuid of the item.
+        api_base: REST API base of the repository.
+        fetched_at: UTC time of the fetch, ISO 8601.
+        files: Downloaded files.
+    """
+
+    given_url: str
+    handle_url: str
+    handle: str
+    item_uuid: str | None
+    api_base: str
+    fetched_at: str
+    files: list[FileReceipt]
+
+
+class FileRole(BaseModel):
+    """Role of one bronze file and the signals that decided it.
+
+    Attributes:
+        file: File name.
+        pages: Page count, None if the PDF could not be read.
+        error: Why the PDF could not be read.
+        role: dissertation, autoreferat, review or other.
+        decided_by: Signal that decided the role, None for other.
+        votes: Role suggested by every signal (title, name, desc, pages), None if it is silent.
+        conflict: Whether the signals suggest different roles.
+        has_text: Whether a title page with real text was found.
+    """
+
+    file: str
+    pages: int | None
+    error: str | None
+    role: str
+    decided_by: str | None
+    votes: dict[str, str | None]
+    conflict: bool
+    has_text: bool
+
+
+class DocumentRoles(BaseModel):
+    """Roles of all files of a document, silver/{doc_id}/roles.json.
+
+    Attributes:
+        doc_id: Document id.
+        counts: Number of files per role.
+        files: Every PDF with its role.
+    """
+
+    doc_id: str
+    counts: dict[str, int]
+    files: list[FileRole]
+
+
+class MetaField(BaseModel):
+    """A metadata value with where it came from.
+
+    Attributes:
+        value: The value.
+        provenance: repository, pdf or derived.
+        source: Exact source, e.g. a DSpace field or «autoreferat p.1».
+    """
+
+    value: int | str | list[str]
+    provenance: str
+    source: str
+
+
+class Bounds(BaseModel):
+    """Character offsets of a section in the joined clean text and its page range.
+
+    Attributes:
+        start: Offset of the first character.
+        end: Offset past the last character.
+        pages: First and last page.
+    """
+
+    start: int
+    end: int
+    pages: list[int]
+
+
+class Span(Bounds):
+    """Bounds of a section together with its text.
+
+    Attributes:
+        text: The joined clean text between start and end.
+    """
+
+    text: str
+
+
+class NumberedItem(Span):
+    """A numbered point of a conclusions section.
+
+    Attributes:
+        n: Point number, from 1.
+    """
+
+    n: int
+
+
+class Conclusions(Span):
+    """A conclusions section split into its numbered points.
+
+    Attributes:
+        preamble: Text before point 1, None without points.
+        items: Points 1, 2, 3… in order, empty if the conclusions are prose.
+    """
+
+    preamble: Span | None
+    items: list[NumberedItem]
+
+
+class ChapterSummary(Span):
+    """The part of the autoreferat that summarizes one chapter.
+
+    Attributes:
+        found_by: marker («У першому розділі») or title (a line starting with the chapter title).
+    """
+
+    found_by: str
+
+
+class Heading(BaseModel):
+    """A numbered subheading of a chapter.
+
+    Attributes:
+        number: Section number, e.g. «1.2» or «1.2.1».
+        title: Heading text without its number.
+        start: Offset of the heading line.
+        page: Page of the heading.
+        found_by: number (numbered line in the body) or toc_title (found by its ToC title).
+    """
+
+    number: str
+    title: str
+    start: int
+    page: int
+    found_by: str
+
+
+class TocEntry(BaseModel):
+    """An entry of the dissertation's table of contents.
+
+    Attributes:
+        kind: chapter, chapter_conclusions, chapter_references, section, introduction,
+            conclusions, abbreviations, bibliography, appendices or other.
+        key: Chapter number for chapters and chapter conclusions, section number for sections.
+        title: Entry title without its «Розділ 1.» or «1.1.» prefix.
+        page: Printed page number, None if the entry has none.
+    """
+
+    kind: str
+    key: int | str | None
+    title: str
+    page: int | None
+
+
+class Toc(Bounds):
+    """The table of contents with its parsed entries.
+
+    Attributes:
+        entries: Entries in order.
+    """
+
+    entries: list[TocEntry]
+
+
+class Chapter(BaseModel):
+    """A dissertation chapter with its parts.
+
+    Attributes:
+        n: Chapter number.
+        title: Full chapter title.
+        start: Offset of the chapter heading.
+        end: Offset past the chapter end.
+        pages: First and last page.
+        headings: Numbered subheadings.
+        body: Text from the heading to the chapter conclusions.
+        conclusions: Text of «Висновки до розділу».
+        references: Bounds of the chapter's reference list.
+    """
+
+    n: int
+    title: str
+    start: int
+    end: int
+    pages: list[int]
+    headings: list[Heading]
+    body: Span | None
+    conclusions: Span | None
+    references: Bounds | None
+
+
+class Dissertation(BaseModel):
+    """Recovered structure of a dissertation; bibliography and appendices keep bounds only.
+
+    Attributes:
+        annotation_uk: Ukrainian annotation.
+        annotation_en: English annotation.
+        publications: The author's publication list in the front matter.
+        toc: Table of contents.
+        introduction: Introduction.
+        chapters: Chapters in order.
+        conclusions: General conclusions with their numbered points.
+        bibliography: Bounds of the bibliography.
+        appendices: Bounds of the appendices.
+    """
+
+    annotation_uk: Span | None
+    annotation_en: Span | None
+    publications: Span | None
+    toc: Toc | None
+    introduction: Span | None
+    chapters: list[Chapter]
+    conclusions: Conclusions | None
+    bibliography: Bounds | None
+    appendices: Bounds | None
+
+
+class Autoreferat(BaseModel):
+    """Recovered structure of an autoreferat.
+
+    Attributes:
+        general_characteristic: «Загальна характеристика роботи».
+        stated_chapters: Number of chapters the general characteristic states.
+        main_content: Bounds of «Основний зміст роботи».
+        introduction_summary: Summary of the introduction («У вступі…»).
+        chapter_summaries: Summary per chapter number, as a string key.
+        conclusions: Conclusions with their numbered points.
+        publications: List of the author's publications.
+        annotations: Annotation per language: uk, ru, en.
+    """
+
+    general_characteristic: Span | None
+    stated_chapters: int | None
+    main_content: Bounds | None
+    introduction_summary: Span | None
+    chapter_summaries: dict[str, ChapterSummary]
+    conclusions: Conclusions | None
+    publications: Span | None
+    annotations: dict[str, Span | None]
+
+
+class Check(BaseModel):
+    """Outcome of one gate check.
+
+    Attributes:
+        ok: Whether the check passed.
+        detail: What was found.
+    """
+
+    ok: bool
+    detail: str
+
+
+class GateResult(BaseModel):
+    """Gate outcome of one document.
+
+    Attributes:
+        passed: Whether every check passed.
+        failed: Names of the failed checks.
+        checks: Outcome per check.
+        chapter_mismatch: Debug report when chapter summaries do not match the chapters.
+    """
+
+    passed: bool
+    failed: list[str]
+    checks: dict[str, Check]
+    chapter_mismatch: dict[str, Any] | None = None

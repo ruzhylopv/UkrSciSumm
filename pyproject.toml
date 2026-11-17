@@ -3,9 +3,15 @@ name = "ukrscisumm"
 version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
-    "pymupdf>=2.0",
+    "polars>=2.1.0",
+    "pydantic>=2.14.3",
+    "python-decouple>=3.8",
     "requests>=2.34.2",
+    "typer>=0.29.1",
 ]
+
+[project.scripts]
+ukrscisumm = "ukrscisumm.cli:app"
 
 [build-system]
 requires = ["hatchling"]
@@ -21,8 +27,20 @@ dev = [
     "mdformat-gfm>=1.0.0",
     "mdformat-list-padding",
     "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
     "ty>=0.0.103",
 ]
 
 [tool.uv.sources]
 mdformat-list-padding = { path = "tools/mdformat-list-padding" }
+
+[tool.black]
+line-length = 100
+target-version = ["py314"]
+
+[tool.isort]
+profile = "black"
+line_length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

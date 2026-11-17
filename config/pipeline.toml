@@ -1,0 +1,32 @@
+[fetch]
+host = "https://ekhnuir.karazin.ua"
+user_agent = "thesis-summarization-benchmark/0.1 (research at Ukrainian Catholic University;Non-commercial;contact: ruzhylo.pn@ucu.edu.ua)"
+pause_seconds = 1.5
+page_size = 100
+timeout_seconds = 60
+retries = 5
+backoff_factor = 2.0
+
+[roles]
+title_pages = 3
+min_title_chars = 100
+autoreferat_pages = [16, 40]
+min_dissertation_pages = 101
+
+[texts]
+min_page_chars = 200
+min_cyrillic = 0.5
+edge_lines = 3
+header_share = 0.3
+
+[meta]
+title_pages = 3
+
+[structure]
+front_pages = 40
+max_title_lines = 6
+max_preamble = 0.3
+
+[gate]
+min_chapters = 2
+max_candidates = 30
