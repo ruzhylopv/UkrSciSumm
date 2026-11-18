@@ -1,0 +1,9 @@
+backend = "huggingface"
+model_id = "lapa-llm/lapa-v0.1.3-instruct"
+device = "cuda"
+dtype = "bfloat16"
+attn_implementation = "sdpa"
+
+[generation]
+max_new_tokens = 256
+temperature = 0.0
