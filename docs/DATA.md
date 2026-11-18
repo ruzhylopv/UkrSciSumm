@@ -13,6 +13,19 @@ All commands take `--root DIR`, the data root holding `bronze/`, `silver/` and `
 
 Requires poppler (`pdftotext`, `pdfinfo`): `apt install poppler-utils` or `brew install poppler`.
 
+## Data layers
+
+The data root follows the Medallion architecture. Each layer is derived only from the previous one, so silver and gold can always be rebuilt from bronze.
+
+| Layer | Contents |
+| --- | --- |
+| `bronze/` | raw API responses and original files exactly as downloaded, one folder per document (see [Fetch](#fetch-dspace---bronze)). **Immutable:** files are never edited or overwritten |
+| `silver/` | normalized text with the recovered document structure: `roles.json`, clean pages, `meta.json` (degree, specialty, field, defense year), `dissertation.json`, `autoreferat.json`, `diagnostics.json` (see [Bronze -> silver](#bronze---silver)). Documents failing the gate stay here, flagged, so the parser can be improved and rerun |
+| `gold/` | analysis-ready data built only from documents that pass the gate: `benchmark/pairs.jsonl` with aligned examples (chapter -> summary, chapter -> results, dissertation -> annotation) and quality flags; `analytics/*.parquet` with per-chapter and per-document metrics (length, compression, extractive coverage and density, baseline ROUGE) joined with metadata, **containing no source text** |
+| `quarantine/` | documents that cannot be used at all (no dissertation and autoreferat pair, a scanned PDF, too little Cyrillic), one JSON file per document with the reason. Parsing problems are not quarantined: they are reported by the gate |
+
+Dissertations and autoreferats are copyrighted works. `bronze/`, `silver/`, `gold/benchmark/` and `quarantine/` are kept local and private and excluded from Git. Only code, metadata, manual annotations and `gold/analytics` are versioned.
+
 ## Configuration
 
 `config/pipeline.toml`, one table per component, all keys required. `UKRSCISUMM_CONFIG` points to another file.
