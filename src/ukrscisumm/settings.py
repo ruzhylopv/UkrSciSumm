@@ -9,7 +9,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = Path(
     config("UKRSCISUMM_CONFIG", default=str(REPOSITORY_ROOT / "config" / "pipeline.toml"))
 )
-DATA_ROOT = Path(config("UKRSCISUMM_DATA_ROOT", default=str(REPOSITORY_ROOT / "data")))
+DATA_ROOT = Path(config("UKRSCISUMM_DATA_ROOT", default=str(REPOSITORY_ROOT / ".data")))
 
 
 class FetchSettings(BaseModel):
