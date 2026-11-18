@@ -1,7 +1,7 @@
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal, Protocol, runtime_checkable
 
 type Role = Literal["system", "user", "assistant"]
 
@@ -38,7 +38,7 @@ class GenerationConfig:
     """Generation settings shared by text inference backends.
 
     Attributes:
-        max_new_tokens: A positive completion limit, or None to use the remaining model context.
+        max_new_tokens: A positive limit, or None for an automatic budget with a configured cap.
         temperature: Zero selects greedy decoding; a positive value enables sampling.
         top_p: Optional nucleus threshold in (0, 1], allowed only with sampling.
         top_k: Optional positive vocabulary cutoff, allowed only with sampling.
@@ -108,6 +108,77 @@ class ModelLoadError(RuntimeError):
 
 class GenerationError(RuntimeError):
     """A backend could not format or execute a generation request."""
+
+
+@dataclass(frozen=True, slots=True)
+class PromptMeasurement:
+    """Native prompt size and available model context.
+
+    Attributes:
+        input_tokens: Tokens after native chat formatting, including the assistant prefix.
+        context_limit: Decoder context capacity, or None if unavailable.
+        model_id: The checkpoint used by the tokenizer.
+        revision: The resolved checkpoint revision when available.
+    """
+
+    input_tokens: int
+    context_limit: int | None
+    model_id: str
+    revision: str | None = None
+
+
+@runtime_checkable
+class TokenCounter(Protocol):
+    """A model-compatible token counting capability independent of orchestration."""
+
+    def measure_prompt(self, messages: Sequence[Message]) -> PromptMeasurement:
+        """Measure the exact generation prompt without running a model.
+
+        Args:
+            messages: Ordered text chat turns.
+
+        Returns:
+            Native prompt size and available decoder context metadata.
+        """
+        ...
+
+    def count_tokens(self, text: str) -> int:
+        """Count text tokens without chat formatting or added special tokens.
+
+        Args:
+            text: Text to tokenize without normalization.
+
+        Returns:
+            The number of tokenizer tokens.
+        """
+        ...
+
+
+@runtime_checkable
+class TextTokenizer(TokenCounter, Protocol):
+    """Native text token operations for token-based chunking without model weights."""
+
+    def encode_text(self, text: str) -> list[int]:
+        """Encode source text without adding special tokens.
+
+        Args:
+            text: Original text to tokenize.
+
+        Returns:
+            Native token identifiers.
+        """
+        ...
+
+    def decode_tokens(self, tokens: Sequence[int]) -> str:
+        """Decode source tokens with whitespace cleanup disabled.
+
+        Args:
+            tokens: Native token identifiers.
+
+        Returns:
+            Decoded text, which callers must check against the original source.
+        """
+        ...
 
 
 def validate_messages(messages: Sequence[Message]) -> None:

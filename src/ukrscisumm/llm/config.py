@@ -23,6 +23,7 @@ class ModelConfig:
         attn_implementation: An optional Transformers attention implementation.
         local_files_only: Whether loading must use existing local artifacts exclusively.
         generation: Default settings used when a request omits generation configuration.
+        max_auto_output_tokens: Explicit output safety cap required for automatic generation.
     """
 
     model_id: str
@@ -33,6 +34,7 @@ class ModelConfig:
     attn_implementation: AttentionImplementation | None = None
     local_files_only: bool = False
     generation: GenerationConfig = field(default_factory=GenerationConfig)
+    max_auto_output_tokens: int | None = None
 
     def __post_init__(self) -> None:
         for name in ("model_id", "backend"):
@@ -55,6 +57,11 @@ class ModelConfig:
             raise ValueError("local_files_only must be a boolean")
         if not isinstance(self.generation, GenerationConfig):
             raise ValueError("generation must be a GenerationConfig")
+        if self.max_auto_output_tokens is not None and (
+            type(self.max_auto_output_tokens) is not int
+            or self.max_auto_output_tokens <= 0
+        ):
+            raise ValueError("max_auto_output_tokens must be a positive integer")
 
 
 def load_model_config(path: str | Path) -> ModelConfig:
