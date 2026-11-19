@@ -29,6 +29,7 @@ class MockRuntime:
     processor: MagicMock
     tokenizer: MagicMock
     batch: MagicMock
+    peft: MagicMock
 
 
 @pytest.fixture
@@ -84,6 +85,19 @@ def runtime() -> Iterator[MockRuntime]:
         formatter.decode.return_value = "Це відповідь."
     transformers.AutoProcessor.from_pretrained.return_value = processor
     transformers.AutoTokenizer.from_pretrained.return_value = tokenizer
+    peft = MagicMock()
+    peft.PeftConfig.from_pretrained.return_value = SimpleNamespace(
+        base_model_name_or_path="org/model", revision="resolved-sha"
+    )
+    adapted = peft.PeftModel.from_pretrained.return_value
+    adapted.eval.return_value = adapted
+    adapted.device = "cuda:0"
+    adapted.dtype = "bfloat16"
+    adapted.config = model.config
+    adapted.parameters.return_value = [
+        SimpleNamespace(requires_grad=False, device="cuda:0")
+    ]
+    adapted.generate.return_value = [[2, 3, 4, 5, 11, 12, 106]]
     original_import = importlib.import_module
 
     def import_runtime(name: str, package: str | None = None) -> object:
@@ -92,10 +106,12 @@ def runtime() -> Iterator[MockRuntime]:
             return torch
         if name == "transformers":
             return transformers
+        if name == "peft":
+            return peft
         return original_import(name, package)
 
     with patch("importlib.import_module", side_effect=import_runtime):
-        yield MockRuntime(torch, transformers, model, processor, tokenizer, batch)
+        yield MockRuntime(torch, transformers, model, processor, tokenizer, batch, peft)
 
 
 def test_loading_is_explicit_and_idempotent(runtime: MockRuntime) -> None:
@@ -615,3 +631,59 @@ def test_template_error_preserves_original_exception(runtime: MockRuntime) -> No
     with pytest.raises(GenerationError, match="template|generation") as caught:
         backend.generate([Message("user", "Текст")])
     assert caught.value.__cause__ is error
+
+
+def test_base_model_loading_does_not_require_peft(runtime: MockRuntime) -> None:
+    """Keep the original inference configuration independent of adapter support."""
+    info = create_llm(ModelConfig("org/model", device="cuda")).load()
+    assert info.adapter_path is None
+    runtime.peft.PeftConfig.from_pretrained.assert_not_called()
+    runtime.peft.PeftModel.from_pretrained.assert_not_called()
+
+
+def test_adapter_is_attached_in_inference_mode(runtime: MockRuntime) -> None:
+    """Load a saved LoRA adapter through PEFT and generate with the existing API."""
+    backend = create_llm(
+        ModelConfig("org/model", device="cuda", adapter_path="outputs/run/adapter")
+    )
+    info = backend.load()
+    assert info.adapter_path == "outputs/run/adapter"
+    assert info.revision == "resolved-sha"
+    runtime.peft.PeftConfig.from_pretrained.assert_called_once_with(
+        "outputs/run/adapter", local_files_only=False
+    )
+    arguments = runtime.peft.PeftModel.from_pretrained.call_args
+    assert arguments.args == (runtime.model, "outputs/run/adapter")
+    assert arguments.kwargs["is_trainable"] is False
+    assert arguments.kwargs["local_files_only"] is False
+    adapted = runtime.peft.PeftModel.from_pretrained.return_value
+    adapted.eval.assert_called_once()
+    result = backend.generate([Message("user", "Текст")])
+    assert result.text == "Це відповідь."
+    assert result.model_id == "org/model"
+    adapted.generate.assert_called_once()
+    runtime.model.generate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "adapter, message",
+    [
+        (
+            SimpleNamespace(base_model_name_or_path="org/other", revision=None),
+            "org/other",
+        ),
+        (
+            SimpleNamespace(base_model_name_or_path="org/model", revision="old-sha"),
+            "old-sha",
+        ),
+    ],
+)
+def test_incompatible_adapter_fails_clearly(
+    runtime: MockRuntime, adapter: SimpleNamespace, message: str
+) -> None:
+    """Reject adapters trained on a different base checkpoint or revision."""
+    runtime.peft.PeftConfig.from_pretrained.return_value = adapter
+    backend = create_llm(ModelConfig("org/model", adapter_path="adapter"))
+    with pytest.raises(ModelLoadError, match=message):
+        backend.load()
+    runtime.peft.PeftModel.from_pretrained.assert_not_called()

@@ -60,12 +60,15 @@ def test_script_uses_common_api_and_configuration(
             "float32",
             "--max-new-tokens",
             "16",
+            "--adapter-path",
+            "outputs/run/adapter",
             "--prompt",
             "Відповідай коротко.",
         ]
     )
     assert status == 0
     settings = factory.call_args.args[0]
+    assert settings.adapter_path == "outputs/run/adapter"
     assert settings.model_id == "org/other-model"
     assert settings.device == "cpu"
     assert settings.dtype == "float32"
