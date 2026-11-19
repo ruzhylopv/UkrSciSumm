@@ -61,6 +61,11 @@ Current prompts are **examples**, stored as UTF-8 `.txt` files in
 `system.txt` defines the objective/schema; the other files define stage instructions.
 Results record `PROMPT_VERSION`; use a new directory/version when changing prompts.
 
+[prompt_templates/example-uk-section-summary-v1](prompt_templates/example-uk-section-summary-v1)
+is a separate plain-text section summary instruction used for LoRA training and for
+base versus fine-tuned comparisons. `section_summary_messages(document, version)`
+builds it; the version is always explicit. See [training](../training/README.md).
+
 Chonkie uses the prepared native tokenizer. Chunks retain verified original offsets,
 source IDs and known pages. Overlap reuses source IDs and is omitted when unsafe.
 Lossy source decoding fails explicitly. Chunking preserves extracted characters but
@@ -94,4 +99,5 @@ uv run --locked ty check src/ukrscisumm/llm src/ukrscisumm/summarization tests
 Tests use fake backends and require no GPU, network, credentials or model weights.
 Real Lapa/Docling quality and GH200 execution remain unverified. Source IDs enable
 traceability but do not prove factual support. Execution is sequential; batching,
-serving, LoRA/SFT and evaluation metrics are outside this implementation.
+serving and evaluation metrics are outside this implementation. A trained LoRA adapter
+is used by setting `adapter_path` in the model configuration.

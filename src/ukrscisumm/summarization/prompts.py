@@ -12,12 +12,42 @@ PROMPT_VERSION = "example-uk-scientific-v1"
 
 
 @cache
-def _read_prompt(name: str) -> str:
+def _read_prompt(name: str, version: str = PROMPT_VERSION) -> str:
     return (
         files("ukrscisumm.summarization")
-        .joinpath("prompt_templates", PROMPT_VERSION, f"{name}.txt")
+        .joinpath("prompt_templates", version, f"{name}.txt")
         .read_text(encoding="utf-8")
         .rstrip("\r\n")
+    )
+
+
+def section_summary_template(version: str) -> str:
+    """Read an explicitly versioned plain-text section summary instruction.
+
+    The template contains a single {document} placeholder for the original section text.
+    Unknown versions raise FileNotFoundError instead of falling back to another prompt.
+
+    Args:
+        version: Prompt template directory name.
+
+    Returns:
+        The instruction template text.
+    """
+    return _read_prompt("user", version)
+
+
+def section_summary_messages(document: str, version: str) -> tuple[Message, ...]:
+    """Build the plain-text section summary request shared by training and evaluation.
+
+    Args:
+        document: Original dissertation section text without metadata.
+        version: Prompt template directory name.
+
+    Returns:
+        A single user message for native chat formatting.
+    """
+    return (
+        Message("user", section_summary_template(version).format(document=document)),
     )
 
 
