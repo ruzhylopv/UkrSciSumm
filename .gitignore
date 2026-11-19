@@ -228,3 +228,5 @@ data/quarantine/
 *.pdf
 
 .DS_Store
+.artifacts/
+outputs/
