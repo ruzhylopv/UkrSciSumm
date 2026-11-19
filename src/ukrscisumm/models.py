@@ -297,3 +297,45 @@ class GateResult(BaseModel):
     failed: list[str]
     checks: dict[str, Check]
     chapter_mismatch: dict[str, Any] | None = None
+
+
+class RepositoryProbe(BaseModel):
+    """Outcome of probing one repository for a DSpace REST API, read back by the crawler to pick
+    the API root and to know which hosts sit behind Cloudflare.
+
+    Attributes:
+        url: Repository URL as listed in the manifest.
+        api_root: First API root passing every check, None when there is none.
+        dspace_version: Version reported by that API root, None without one.
+        is_behind_cloudflare: Whether any response came through Cloudflare, even a successful one.
+        is_challenged: Whether Cloudflare answered any request with a bot challenge.
+        failures: Why each tried candidate failed, in the order tried.
+    """
+
+    url: str
+    api_root: str | None
+    dspace_version: str | None
+    is_behind_cloudflare: bool
+    is_challenged: bool
+    failures: list[str]
+
+
+class StoneReceipt(BaseModel):
+    """What was harvested from one repository into stone and when; written last, so it marks a
+    finished harvest.
+
+    Attributes:
+        api_root: REST API root of the repository.
+        started_at: UTC time the harvest started, ISO 8601.
+        finished_at: UTC time the harvest finished, ISO 8601.
+        expected: Items the discovery search reported on the first page.
+        items: Unique items written.
+        collections: Collections listed.
+    """
+
+    api_root: str
+    started_at: str
+    finished_at: str
+    expected: int
+    items: int
+    collections: int

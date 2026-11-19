@@ -204,5 +204,9 @@ def run_roles(root: Path) -> None:
     for folder in (layers.silver, layers.quarantine):
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
-    doc_ids = sorted(path.name for path in layers.bronze.iterdir() if path.is_dir())
+    doc_ids = sorted(
+        path.name
+        for path in layers.bronze.iterdir()
+        if path.is_dir() and not path.name.startswith("_")
+    )
     run_step(layers, "roles", doc_ids, lambda doc_id: assign_roles(layers, doc_id))

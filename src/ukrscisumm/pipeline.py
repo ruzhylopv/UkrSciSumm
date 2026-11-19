@@ -22,9 +22,19 @@ class Layers:
     root: Path
 
     @property
+    def stone(self) -> Path:
+        """Metadata of every repository item, one folder per repository, no files."""
+        return self.root / "stone"
+
+    @property
     def bronze(self) -> Path:
         """Raw API responses and original files, one folder per document."""
         return self.root / "bronze"
+
+    @property
+    def prefilter(self) -> Path:
+        """Catalog of stone items with their signals and the report of bronze step 1."""
+        return self.bronze / "_prefilter"
 
     @property
     def silver(self) -> Path:

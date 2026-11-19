@@ -23,6 +23,7 @@ class FetchSettings(BaseModel):
         timeout_seconds: Timeout of a single HTTP request.
         retries: Retries of a request that failed with a connection error, 429 or 5xx.
         backoff_factor: Exponential backoff factor between retries.
+        workers: Repositories harvested or fetched in parallel, each with its own polite session.
     """
 
     host: str
@@ -32,6 +33,21 @@ class FetchSettings(BaseModel):
     timeout_seconds: float
     retries: int
     backoff_factor: float
+    workers: int
+
+
+class ProbeSettings(BaseModel):
+    """Options of the repository probe, which checks for a DSpace REST API.
+
+    Attributes:
+        timeout_seconds: Timeout of a single probe request, shorter than the fetcher's.
+        retries: Retries of a probe request, few since unreachable hosts are common.
+        workers: Repositories probed in parallel, each with its own polite session.
+    """
+
+    timeout_seconds: float
+    retries: int
+    workers: int
 
 
 class RolesSettings(BaseModel):
@@ -107,6 +123,7 @@ class PipelineSettings(BaseModel):
 
     Attributes:
         fetch: Options of the DSpace fetcher.
+        probe: Options of the repository probe.
         roles: Thresholds of step 1.
         texts: Thresholds of step 2.
         meta: Options of step 3.
@@ -115,6 +132,7 @@ class PipelineSettings(BaseModel):
     """
 
     fetch: FetchSettings
+    probe: ProbeSettings
     roles: RolesSettings
     texts: TextsSettings
     meta: MetaSettings

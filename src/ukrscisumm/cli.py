@@ -8,6 +8,7 @@ import typer
 from ukrscisumm.fetch import (
     ListingMethod,
     PoliteSession,
+    fetch_candidates,
     fetch_items,
     list_collections,
     read_handle_list,
@@ -15,16 +16,23 @@ from ukrscisumm.fetch import (
 from ukrscisumm.funnel import write_funnel
 from ukrscisumm.gate import run_gate
 from ukrscisumm.meta import run_meta
+from ukrscisumm.pipeline import Layers
+from ukrscisumm.prefilter import run_prefilter
+from ukrscisumm.repositories import filter_repositories
 from ukrscisumm.roles import run_roles
-from ukrscisumm.settings import DATA_ROOT, load_settings
+from ukrscisumm.settings import DATA_ROOT, REPOSITORY_ROOT, load_settings
+from ukrscisumm.stone import harvest_repositories
 from ukrscisumm.structure import run_structure
 from ukrscisumm.texts import run_texts
 
 app = typer.Typer(
-    help="UkrSciSumm data pipeline: DSpace -> bronze -> silver.", no_args_is_help=True
+    help="UkrSciSumm data pipeline: DSpace -> stone -> bronze -> silver.", no_args_is_help=True
 )
 
-RootOption = Annotated[Path, typer.Option(help="Data root holding bronze/, silver/, quarantine/.")]
+RootOption = Annotated[
+    Path, typer.Option(help="Data root holding stone/, bronze/, silver/, quarantine/.")
+]
+MANIFESTS = REPOSITORY_ROOT / "manifests"
 SILVER_STEPS = (run_roles, run_texts, run_meta, run_structure, run_gate)
 
 
@@ -38,6 +46,25 @@ def configure_logging() -> None:
         stream=sys.stdout,
         force=True,
     )
+
+
+@app.command()
+def stone(
+    source: Annotated[
+        Path, typer.Option(help="DSpace REST API roots, one per line, «#» starts a comment.")
+    ] = MANIFESTS
+    / "dspace-repositories.txt",
+    refresh: Annotated[bool, typer.Option(help="Harvest finished repositories again.")] = False,
+    root: RootOption = DATA_ROOT,
+) -> None:
+    """Harvest the metadata of every item of every repository into stone, no files."""
+    harvest_repositories(read_handle_list(source), Layers(root), load_settings().fetch, refresh)
+
+
+@app.command()
+def prefilter(root: RootOption = DATA_ROOT) -> None:
+    """Bronze step 1: flag dissertation and autoreferat candidates among the stone items."""
+    run_prefilter(root)
 
 
 @app.command()
@@ -62,8 +89,12 @@ def fetch(
     host: Annotated[str | None, typer.Option(help="Repository of bare handles and uuids.")] = None,
     root: RootOption = DATA_ROOT,
 ) -> None:
-    """Fetch DSpace items or whole collections into bronze, as is."""
+    """Bronze step 2: fetch the prefilter candidates into bronze, as is; or the given items or
+    whole collections."""
     settings = load_settings().fetch
+    if not (urls or from_file or collection):
+        fetch_candidates(root, settings)
+        return
     session = PoliteSession(settings)
     item_urls = list(urls or []) + (read_handle_list(from_file) if from_file else [])
     if collection:
@@ -71,8 +102,36 @@ def fetch(
         if list_only:
             return
     if not item_urls:
-        raise typer.BadParameter("give handle URLs, --from-file or --collection")
+        raise typer.BadParameter("no items found in the given lists or collections")
     fetch_items(list(dict.fromkeys(item_urls)), root, session)
+
+
+@app.command()
+def probe_repositories(
+    source: Annotated[
+        Path, typer.Option(help="Repository URLs, one per line, «#» starts a comment.")
+    ] = MANIFESTS
+    / "repositories.txt",
+    target: Annotated[
+        Path, typer.Option(help="Output: DSpace REST API roots without Cloudflare.")
+    ] = MANIFESTS
+    / "dspace-repositories.txt",
+    report: Annotated[
+        Path,
+        typer.Option(help="Output: probe outcome of every repository, Cloudflare marks included."),
+    ] = MANIFESTS
+    / "repository-probes.json",
+) -> None:
+    """Keep the repositories serving a DSpace 7+ REST API, write their API roots and a report."""
+    settings = load_settings()
+    filter_repositories(source, target, report, settings.fetch, settings.probe)
+
+
+@app.command()
+def bronze(root: RootOption = DATA_ROOT) -> None:
+    """Run bronze steps 1 and 2: stone -> prefilter -> fetch."""
+    run_prefilter(root)
+    fetch_candidates(root, load_settings().fetch)
 
 
 @app.command()

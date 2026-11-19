@@ -6,6 +6,12 @@ page_size = 100
 timeout_seconds = 60
 retries = 5
 backoff_factor = 2.0
+workers = 10
+
+[probe]
+timeout_seconds = 20
+retries = 1
+workers = 8
 
 [roles]
 title_pages = 3

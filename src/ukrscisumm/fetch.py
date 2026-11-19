@@ -5,11 +5,13 @@ import re
 import time
 import xml.etree.ElementTree as ElementTree
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+import polars as pl
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util import Retry
@@ -23,7 +25,17 @@ logger = logging.getLogger(__name__)
 
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 OAI_NAMESPACES = {"o": "http://www.openarchives.org/OAI/2.0/"}
-GENERIC_HOST_LABELS = {"www", "dspace", "repository", "ir", "eprints", "elib", "lib", "library"}
+GENERIC_HOST_LABELS = {
+    "www",
+    "api",
+    "dspace",
+    "repository",
+    "ir",
+    "eprints",
+    "elib",
+    "lib",
+    "library",
+}
 RETRY_STATUSES = (429, 500, 502, 503, 504)
 CHUNK_BYTES = 1 << 16
 
@@ -103,9 +115,9 @@ def resolve_handle(session: PoliteSession, url: str) -> str:
 
 
 def doc_id_of(handle_url: str) -> str:
-    """Build the document id {repo}-{handle suffix}, skipping generic host labels:
-    ekhnuir.karazin.ua/handle/123456789/13880 -> ekhnuir-13880,
-    dspace.onua.edu.ua/handle/11300/12049 -> onua-12049.
+    """Build the document id {repo}-{handle suffix}, skipping host labels made only of generic
+    parts: ekhnuir.karazin.ua/handle/123456789/13880 -> ekhnuir-13880,
+    dspace.onua.edu.ua/handle/11300/12049 -> onua-12049, api-ir.dpu.edu.ua -> dpu-….
 
     Args:
         handle_url: Repository handle URL.
@@ -116,7 +128,8 @@ def doc_id_of(handle_url: str) -> str:
     parsed = urlparse(handle_url)
     labels = parsed.netloc.split(".")
     repository = next(
-        (label for label in labels if label not in GENERIC_HOST_LABELS), parsed.netloc
+        (label for label in labels if not set(label.split("-")) <= GENERIC_HOST_LABELS),
+        parsed.netloc,
     )
     return f"{repository}-{parsed.path.rstrip('/').rsplit('/', 1)[-1]}"
 
@@ -133,21 +146,25 @@ def safe_name(name: str) -> str:
     return re.sub(r'[\\/:*?"<>|]', "_", name).strip() or "file.bin"
 
 
-def hal_list(session: PoliteSession, href: str, key: str) -> Iterator[dict[str, Any]]:
-    """Iterate over every object of a paginated HAL list.
+def hal_list(
+    session: PoliteSession, href: str, key: str, params: dict[str, str] | None = None
+) -> Iterator[dict[str, Any]]:
+    """Iterate over every object of a paginated HAL list. DSpace drops options such as embed
+    from its next links, so the given query parameters are sent with every page.
 
     Args:
         session: HTTP session.
         href: URL of the first page.
         key: Key of the objects under _embedded.
+        params: Query parameters sent with every page.
 
     Yields:
         Raw DSpace objects.
     """
     next_href: str | None = href
     while next_href:
-        params = {"size": session.settings.page_size} if "size=" not in next_href else None
-        page = session.get(next_href, params=params).json()
+        page_size = {"size": session.settings.page_size} if "size=" not in next_href else {}
+        page = session.get(next_href, params=page_size | (params or {}) or None).json()
         yield from page.get("_embedded", {}).get(key, [])
         next_href = page.get("_links", {}).get("next", {}).get("href")
 
@@ -183,31 +200,29 @@ def download_bitstream(
     )
 
 
-def fetch_item(given_url: str, root: Path, session: PoliteSession) -> None:
-    """Fetch one DSpace item into bronze/{doc_id}/ as is: item.json, collection.json,
-    bitstreams.json, the original files and receipt.json. An item counts as fetched only once
-    receipt.json is written, so a finished item is skipped and a half-done one refetched.
+def fetch_record(
+    session: PoliteSession,
+    api_base: str,
+    item: dict[str, Any],
+    given_url: str,
+    handle_url: str,
+    folder: Path,
+) -> Receipt:
+    """Save a DSpace item into a bronze folder as is: item.json, collection.json,
+    bitstreams.json, the original files and, last, receipt.json.
 
     Args:
-        given_url: Repository handle URL or hdl.handle.net link.
-        root: Data root.
         session: HTTP session.
-    """
-    handle_url = resolve_handle(session, given_url)
-    parsed = urlparse(handle_url)
-    match = re.search(r"/handle/(\d+/\d+)", parsed.path)
-    if not match:
-        raise ValueError(f"not a handle URL: {handle_url}")
-    handle = match.group(1)
-    api_base = f"{parsed.scheme}://{parsed.netloc}/server/api"
-    doc_id = doc_id_of(handle_url)
-    folder = Layers(root).bronze / doc_id
-    if (folder / "receipt.json").exists():
-        logger.info("%s: already fetched, skipping", doc_id)
-        return
-    folder.mkdir(parents=True, exist_ok=True)
+        api_base: REST API root of the repository.
+        item: Raw item.
+        given_url: URL the item was asked for.
+        handle_url: Handle URL of the item.
+        folder: Bronze folder of the item.
 
-    item = session.get(f"{api_base}/pid/find", params={"id": handle}).json()
+    Returns:
+        The receipt of the fetch.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
     save_json(folder / "item.json", item)
     links = item.get("_links", {})
     collection = (
@@ -223,18 +238,76 @@ def fetch_item(given_url: str, root: Path, session: PoliteSession) -> None:
     ]
     save_json(folder / "bitstreams.json", bitstreams)
     files = [download_bitstream(session, bitstream, folder) for bitstream in bitstreams]
-    fetched_at = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
     receipt = Receipt(
         given_url=given_url,
         handle_url=handle_url,
-        handle=handle,
+        handle=item.get("handle") or "",
         item_uuid=item.get("uuid"),
         api_base=api_base,
-        fetched_at=fetched_at,
+        fetched_at=datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
         files=files,
     )
     save_json(folder / "receipt.json", receipt)
-    logger.info("%s: %d files, collection=%r", doc_id, len(files), collection.get("name", ""))
+    logger.info(
+        "%s: %d files, %d bytes, collection=%r",
+        folder.name,
+        len(files),
+        sum(file.bytes for file in files),
+        collection.get("name", ""),
+    )
+    return receipt
+
+
+def fetch_item(given_url: str, root: Path, session: PoliteSession) -> None:
+    """Fetch one DSpace item given by its handle URL into bronze/{doc_id}/, see fetch_record. An
+    item counts as fetched only once receipt.json is written, so a finished item is skipped and a
+    half-done one refetched.
+
+    Args:
+        given_url: Repository handle URL or hdl.handle.net link.
+        root: Data root.
+        session: HTTP session.
+    """
+    handle_url = resolve_handle(session, given_url)
+    parsed = urlparse(handle_url)
+    match = re.search(r"/handle/(\d+/\d+)", parsed.path)
+    if not match:
+        raise ValueError(f"not a handle URL: {handle_url}")
+    api_base = f"{parsed.scheme}://{parsed.netloc}/server/api"
+    folder = Layers(root).bronze / doc_id_of(handle_url)
+    if (folder / "receipt.json").exists():
+        logger.info("%s: already fetched, skipping", folder.name)
+        return
+    item = session.get(f"{api_base}/pid/find", params={"id": match.group(1)}).json()
+    fetch_record(session, api_base, item, given_url, handle_url, folder)
+
+
+def fetch_candidate(
+    session: PoliteSession, api_root: str, uuid: str, handle: str, root: Path
+) -> Receipt | None:
+    """Fetch one stone item by its REST API root and uuid into bronze/{doc_id}/, see
+    fetch_record. The API root is used as is, since its host can differ from the UI host of the
+    handle URLs; the document id comes from the API host.
+
+    Args:
+        session: HTTP session.
+        api_root: REST API root of the repository.
+        uuid: DSpace uuid of the item.
+        handle: Handle of the item, {prefix}/{suffix}.
+        root: Data root.
+
+    Returns:
+        The receipt, None when the item was already fetched.
+    """
+    parsed = urlparse(api_root)
+    folder = Layers(root).bronze / doc_id_of(f"{parsed.scheme}://{parsed.netloc}/handle/{handle}")
+    if (folder / "receipt.json").exists():
+        return None
+    item_url = f"{api_root}/core/items/{uuid}"
+    item = session.get(item_url).json()
+    return fetch_record(
+        session, api_root, item, item_url, f"https://hdl.handle.net/{handle}", folder
+    )
 
 
 def resolve_scope(
@@ -497,6 +570,73 @@ def fetch_items(urls: list[str], root: Path, session: PoliteSession) -> list[tup
         logger.warning("%d failed (rerun the same command to retry them):", len(failed))
         for url, error in failed:
             logger.warning("  %s  %s", url, error)
+    return failed
+
+
+def fetch_repository_candidates(
+    api_root: str, candidates: list[dict[str, str]], root: Path, settings: FetchSettings
+) -> list[tuple[str, str]]:
+    """Fetch the candidates of one repository one by one with its own polite session, going on
+    after a failure and logging the bytes downloaded so far.
+
+    Args:
+        api_root: REST API root of the repository.
+        candidates: Candidate rows with uuid and handle.
+        root: Data root.
+        settings: Fetcher options.
+
+    Returns:
+        (item URL, error) per failed item; rerunning retries them.
+    """
+    session = PoliteSession(settings)
+    failed, total_bytes = [], 0
+    for k, candidate in enumerate(candidates, 1):
+        try:
+            receipt = fetch_candidate(
+                session, api_root, candidate["uuid"], candidate["handle"], root
+            )
+        except (requests.RequestException, ValueError, KeyError, OSError) as error:
+            failed.append((f"{api_root}/core/items/{candidate['uuid']}", repr(error)))
+            logger.error("FAILED %s %s: %s", api_root, candidate["uuid"], error)
+            continue
+        if receipt:
+            total_bytes += sum(file.bytes for file in receipt.files)
+            logger.info(
+                "%s [%d/%d] %.2f GB so far", api_root, k, len(candidates), total_bytes / 1e9
+            )
+    logger.info("%s: %d candidates, %d failed", api_root, len(candidates), len(failed))
+    return failed
+
+
+def fetch_candidates(root: Path, settings: FetchSettings) -> list[tuple[str, str]]:
+    """Bronze step 2: fetch every candidate of bronze/_prefilter/catalog.parquet into bronze,
+    repositories in parallel, each with its own polite session. Finished items are skipped, so
+    the step can be stopped and rerun at any time.
+
+    Args:
+        root: Data root.
+        settings: Fetcher options, workers sets how many repositories run at once.
+
+    Returns:
+        (item URL, error) per failed item; rerunning retries them.
+    """
+    catalog = pl.read_parquet(Layers(root).prefilter / "catalog.parquet")
+    candidates = catalog.filter("is_candidate").select("api_root", "uuid", "handle")
+    groups = {
+        str(group["api_root"][0]): group.to_dicts()
+        for group in candidates.partition_by("api_root", maintain_order=True)
+    }
+    logger.info("fetch: %d candidates in %d repositories", candidates.height, len(groups))
+    with ThreadPoolExecutor(settings.workers) as executor:
+        failures = executor.map(
+            lambda api_root: fetch_repository_candidates(
+                api_root, groups[api_root], root, settings
+            ),
+            groups,
+        )
+        failed = [failure for repository_failures in failures for failure in repository_failures]
+    if failed:
+        logger.warning("%d failed (rerun the same command to retry them)", len(failed))
     return failed
 
 
