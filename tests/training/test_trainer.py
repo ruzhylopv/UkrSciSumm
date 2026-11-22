@@ -1,0 +1,322 @@
+import json
+from dataclasses import dataclass, replace
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from ukrscisumm.llm import (
+    GenerationConfig,
+    Message,
+    ModelConfig,
+    ModelLoadError,
+)
+from ukrscisumm.llm.huggingface import HuggingFaceBackend
+from ukrscisumm.summarization.prompts import section_summary_messages
+from ukrscisumm.training import (
+    AdapterConfig,
+    DatasetValidationError,
+    TrainingConfig,
+    TrainingExample,
+    TrainingOptions,
+    TrainingResult,
+    create_dataset,
+    create_lora_trainer,
+)
+from ukrscisumm.training.data import IGNORE_INDEX
+from ukrscisumm.training.trainer import LoraTrainer, build_sft_config
+
+torch = pytest.importorskip("torch")
+transformers = pytest.importorskip("transformers")
+pytest.importorskip("peft")
+pytest.importorskip("trl")
+datasets = pytest.importorskip("datasets")
+
+PROMPT_VERSION = "example-uk-section-summary-v1"
+SOURCES = (
+    "У розділі запропоновано метод оцінювання ґрунтів.",
+    "Методологію перевірено на трьох наборах даних, точність становить 94,2 %.",
+    "Висновки підтверджують гіпотезу щодо стійкості моделі.",
+)
+SUMMARIES = (
+    "Запропоновано метод оцінювання ґрунтів.",
+    "Метод перевірено; точність 94,2 %.",
+    "Гіпотезу підтверджено.",
+)
+
+
+def build_config(checkpoint: Path, output_dir: Path, **training: Any) -> TrainingConfig:
+    """Create a CPU training configuration for the tiny local checkpoint."""
+    values: dict[str, Any] = {
+        "output_dir": str(output_dir),
+        "prompt_version": PROMPT_VERSION,
+        "max_seq_length": 512,
+        "max_steps": 2,
+        "per_device_train_batch_size": 2,
+        "gradient_accumulation_steps": 2,
+        "learning_rate": 0.01,
+        "bf16": False,
+        "optim": "adamw_torch",
+        "logging_steps": 1,
+        **training,
+    }
+    return TrainingConfig(
+        ModelConfig(
+            str(checkpoint),
+            dtype="float32",
+            attn_implementation="sdpa",
+            local_files_only=True,
+        ),
+        TrainingOptions(**values),
+        AdapterConfig(r=4, lora_alpha=8),
+    )
+
+
+def build_examples(
+    prefix: str, count: int = 3, sources: tuple[str, ...] = SOURCES
+) -> Any:
+    """Build a small canonical dataset with document identifiers."""
+    return create_dataset(
+        TrainingExample(
+            source=sources[index % len(sources)],
+            summary=SUMMARIES[index % 3],
+            example_id=f"{prefix}-{index}",
+            document_id=f"{prefix}-doc-{index}",
+        )
+        for index in range(count)
+    )
+
+
+@dataclass
+class TrainedRun:
+    """A completed tiny training run shared by artifact and inference tests."""
+
+    checkpoint: Path
+    trainer: LoraTrainer
+    result: TrainingResult
+    initial_base: dict[str, Any]
+
+
+@pytest.fixture(scope="module")
+def trained_run(
+    gemma3_checkpoint: Path, tmp_path_factory: pytest.TempPathFactory, cpu_module: None
+) -> TrainedRun:
+    """Train a tiny adapter once on CPU and keep the run for inspection."""
+    output_dir = tmp_path_factory.mktemp("run") / "lora"
+    trainer = create_lora_trainer(
+        build_config(gemma3_checkpoint, output_dir, eval_steps=1),
+        build_examples("train"),
+        build_examples("eval", 1, ("Окремий розділ для валідації.",)),
+        dataset_version="synthetic-fixture",
+    )
+    base = trainer.sft_trainer.model.get_base_model()
+    initial = {
+        name: parameter.detach().clone()
+        for name, parameter in base.named_parameters()
+        if not parameter.requires_grad
+    }
+    return TrainedRun(gemma3_checkpoint, trainer, trainer.train(), initial)
+
+
+def test_sft_configuration_disables_truncation_and_maps_options(
+    gemma3_checkpoint: Path, tmp_path: Path, cpu_only: None
+) -> None:
+    """Map project options to TRL completion-only training without truncation."""
+    config = build_config(gemma3_checkpoint, tmp_path, save_steps=5, eval_steps=3)
+    arguments = build_sft_config(config, has_eval_dataset=True)
+    assert arguments.max_length is None
+    assert arguments.completion_only_loss is True
+    assert arguments.packing is False
+    assert arguments.activation_checkpointing is True
+    assert arguments.activation_checkpointing_kwargs == {"use_reentrant": False}
+    assert (arguments.max_steps, arguments.gradient_accumulation_steps) == (2, 2)
+    assert arguments.seed == arguments.data_seed == 2026
+    assert (arguments.eval_steps, arguments.save_steps) == (3, 5)
+    assert build_sft_config(config, has_eval_dataset=False).eval_strategy.value == "no"
+
+
+def test_invalid_runs_are_rejected_before_model_loading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject implicit DataParallel and epoch budgets for streaming data early."""
+    from ukrscisumm.training import trainer as module
+
+    def reject_loading(*arguments: object) -> None:
+        raise AssertionError("model must not load")
+
+    monkeypatch.setattr(module, "load_training_model", reject_loading)
+    stream = build_examples("train").to_iterable_dataset()
+    config = build_config(
+        tmp_path, tmp_path / "run", max_steps=None, num_train_epochs=1.0
+    )
+    with pytest.raises(ValueError, match="max_steps"):
+        create_lora_trainer(config, stream)
+    monkeypatch.setattr(
+        module, "build_sft_config", lambda *args: SimpleNamespace(n_gpu=4)
+    )
+    with pytest.raises(RuntimeError, match="torchrun"):
+        create_lora_trainer(
+            build_config(tmp_path, tmp_path / "run"), build_examples("t")
+        )
+
+
+def test_prompt_is_masked_and_completion_with_end_of_turn_is_supervised(
+    trained_run: TrainedRun,
+) -> None:
+    """Match inference prompt tokens, supervise only the summary turn, ignore padding."""
+    processor = transformers.AutoProcessor.from_pretrained(
+        trained_run.checkpoint, local_files_only=True
+    )
+    backend = HuggingFaceBackend(
+        ModelConfig(str(trained_run.checkpoint), local_files_only=True)
+    )
+    backend.prepare_tokenizer()
+    prepared = trained_run.trainer.sft_trainer.train_dataset
+    for index, row in enumerate(prepared):
+        messages = section_summary_messages(SOURCES[index], PROMPT_VERSION)
+        prompt_tokens = backend.measure_prompt(messages).input_tokens
+        inference_prompt = processor.apply_chat_template(
+            [
+                {
+                    "role": "user",
+                    "content": [{"type": "text", "text": messages[0].content}],
+                }
+            ],
+            add_generation_prompt=True,
+            tokenize=True,
+            return_dict=True,
+        )["input_ids"][0]
+        input_ids, labels = row["input_ids"], row["labels"]
+        assert input_ids[:prompt_tokens] == list(inference_prompt)
+        assert labels[:prompt_tokens] == [IGNORE_INDEX] * prompt_tokens
+        assert labels[prompt_tokens:] == input_ids[prompt_tokens:]
+        assert processor.decode(input_ids[prompt_tokens:]) == (
+            f"{SUMMARIES[index]}<end_of_turn>\n"
+        )
+        assert input_ids.count(processor.tokenizer.bos_token_id) == 1
+    short, long = sorted(
+        (prepared[0], prepared[1]), key=lambda row: len(row["input_ids"])
+    )
+    batch = trained_run.trainer.sft_trainer.data_collator([short, long])
+    padding = len(long["input_ids"]) - len(short["input_ids"])
+    assert padding > 0
+    assert batch["labels"][0, -padding:].tolist() == [IGNORE_INDEX] * padding
+    assert batch["attention_mask"][0, -padding:].tolist() == [0] * padding
+
+
+def test_oversized_examples_are_rejected_instead_of_truncated(
+    gemma3_checkpoint: Path, tmp_path: Path, cpu_only: None
+) -> None:
+    """Report oversized map-style examples eagerly and streamed ones during training."""
+    config = build_config(gemma3_checkpoint, tmp_path / "run", max_seq_length=40)
+    with pytest.raises(DatasetValidationError) as caught:
+        create_lora_trainer(config, build_examples("train"))
+    issues = caught.value.issues
+    assert [issue.example for issue in issues] == ["train-0", "train-1", "train-2"]
+    assert all(issue.input_tokens + issue.target_tokens > 40 for issue in issues)
+    assert "train-0: input_tokens=" in str(caught.value)
+    trainer = create_lora_trainer(config, build_examples("train").to_iterable_dataset())
+    with pytest.raises(DatasetValidationError, match="train-0"):
+        trainer.train()
+    run = json.loads((tmp_path / "run" / "run.json").read_text(encoding="utf-8"))
+    assert run["status"] == "failed"
+    assert not (tmp_path / "run" / "adapter").exists()
+
+
+def test_optimizer_updates_only_adapter_weights(trained_run: TrainedRun) -> None:
+    """Optimize LoRA parameters while frozen base and vision weights stay unchanged."""
+    sft_trainer = trained_run.trainer.sft_trainer
+    model = sft_trainer.model
+    trainable = {id(p) for p in model.parameters() if p.requires_grad}
+    optimized = {
+        id(parameter)
+        for group in sft_trainer.optimizer.param_groups
+        for parameter in group["params"]
+    }
+    assert optimized == trainable
+    base = model.get_base_model()
+    current = dict(base.named_parameters())
+    assert all(
+        torch.equal(current[name], value)
+        for name, value in trained_run.initial_base.items()
+    )
+    assert any("vision_tower" in name for name in trained_run.initial_base)
+    lora_b = [p for name, p in base.named_parameters() if "lora_B" in name]
+    assert any(parameter.abs().sum() > 0 for parameter in lora_b)
+
+
+def test_run_saves_adapter_and_reproducibility_metadata(
+    trained_run: TrainedRun, cpu_only: None
+) -> None:
+    """Save only adapter weights with run and metric records, and never overwrite them."""
+    result = trained_run.result
+    assert result.global_step == 2
+    names = {path.name for path in result.adapter_dir.iterdir()}
+    assert {"adapter_config.json", "adapter_model.safetensors"} <= names
+    assert "model.safetensors" not in names
+    run = json.loads(result.run_path.read_text(encoding="utf-8"))
+    assert run["status"] == "completed"
+    assert run["seed"] == 2026
+    assert run["prompt"]["version"] == PROMPT_VERSION
+    assert run["base_model"]["model_id"] == str(trained_run.checkpoint)
+    assert run["adapter"]["adapted_module_count"] == 14
+    assert run["batch"]["effective_batch_size"] == 4
+    assert run["data"]["dataset_version"] == "synthetic-fixture"
+    assert run["data"]["splits"]["train"]["rows"] == 3
+    assert run["environment"]["libraries"]["trl"] is not None
+    assert "Методологію" not in result.run_path.read_text(encoding="utf-8")
+    metrics = json.loads(result.metrics_path.read_text(encoding="utf-8"))
+    assert {"train_loss", "eval_loss"} <= metrics["metrics"].keys()
+    evaluations = [record for record in metrics["log_history"] if "eval_loss" in record]
+    assert [record["step"] for record in evaluations] == [1, 2]
+    config = build_config(trained_run.checkpoint, result.output_dir)
+    with pytest.raises(FileExistsError, match="adapter"):
+        create_lora_trainer(config, build_examples("train"))
+
+
+def test_saved_adapter_runs_through_existing_inference_backend(
+    trained_run: TrainedRun, tmp_path: Path
+) -> None:
+    """Load the adapter through ModelConfig.adapter_path and reject a foreign base."""
+    adapter_dir = str(trained_run.result.adapter_dir)
+    settings = ModelConfig(
+        str(trained_run.checkpoint),
+        device="cpu",
+        dtype="float32",
+        local_files_only=True,
+        adapter_path=adapter_dir,
+    )
+    backend = HuggingFaceBackend(settings)
+    assert backend.load().adapter_path == adapter_dir
+    result = backend.generate(
+        [Message("user", "Зроби стислий виклад.")], GenerationConfig(max_new_tokens=4)
+    )
+    assert result.output_tokens is not None and 0 < result.output_tokens <= 4
+    foreign = tmp_path / "adapter_config.json"
+    adapter_config = json.loads(Path(adapter_dir, "adapter_config.json").read_text())
+    foreign.write_text(
+        json.dumps({**adapter_config, "base_model_name_or_path": "org/x"})
+    )
+    with pytest.raises(ModelLoadError, match="org/x"):
+        HuggingFaceBackend(replace(settings, adapter_path=str(tmp_path))).load()
+
+
+def test_resume_requires_trainer_checkpoint_state(
+    gemma3_checkpoint: Path, tmp_path: Path, cpu_only: None
+) -> None:
+    """Resume optimizer and scheduler state from trainer checkpoints only on request."""
+    output_dir = tmp_path / "run"
+    config = build_config(gemma3_checkpoint, output_dir, save_steps=1, max_steps=2)
+    create_lora_trainer(config, build_examples("train")).sft_trainer.train()
+    checkpoint = output_dir / "checkpoint-2"
+    assert {"optimizer.pt", "scheduler.pt", "trainer_state.json"} <= {
+        path.name for path in checkpoint.iterdir()
+    }
+    resumed = create_lora_trainer(
+        replace(config, training=replace(config.training, max_steps=3)),
+        build_examples("train"),
+    )
+    with pytest.raises(FileExistsError, match="resume_from_checkpoint"):
+        resumed.train()
+    assert resumed.train(resume_from_checkpoint=True).global_step == 3

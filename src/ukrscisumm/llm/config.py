@@ -24,6 +24,7 @@ class ModelConfig:
         local_files_only: Whether loading must use existing local artifacts exclusively.
         generation: Default settings used when a request omits generation configuration.
         max_auto_output_tokens: Explicit output safety cap required for automatic generation.
+        adapter_path: Optional local directory or Hub identifier of a PEFT adapter for inference.
     """
 
     model_id: str
@@ -35,12 +36,17 @@ class ModelConfig:
     local_files_only: bool = False
     generation: GenerationConfig = field(default_factory=GenerationConfig)
     max_auto_output_tokens: int | None = None
+    adapter_path: str | None = None
 
     def __post_init__(self) -> None:
         for name in ("model_id", "backend"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a nonempty string")
+        if self.adapter_path is not None and (
+            not isinstance(self.adapter_path, str) or not self.adapter_path.strip()
+        ):
+            raise ValueError("adapter_path must be a nonempty string when provided")
         if not isinstance(self.device, str) or not re.fullmatch(
             r"auto|cpu|mps|cuda(?::[0-9]+)?", self.device
         ):

@@ -35,6 +35,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--dtype", choices=("auto", "bfloat16", "float32"))
     parser.add_argument("--revision", help="override the checkpoint revision")
     parser.add_argument("--local-files-only", action="store_true", default=None)
+    parser.add_argument(
+        "--adapter-path", help="attach a trained LoRA adapter directory for inference"
+    )
     parser.add_argument("--max-new-tokens", help="positive output token limit or auto")
     parser.add_argument(
         "--prompt", default="Поясни одним реченням, що таке обробка природної мови."
@@ -68,7 +71,14 @@ def main(argv: list[str] | None = None) -> int:
         settings = load_model_config(arguments.config)
         overrides = {
             name: value
-            for name in ("model_id", "device", "dtype", "revision", "local_files_only")
+            for name in (
+                "model_id",
+                "device",
+                "dtype",
+                "revision",
+                "local_files_only",
+                "adapter_path",
+            )
             if (value := getattr(arguments, name)) is not None
         }
         settings = replace(settings, **overrides)

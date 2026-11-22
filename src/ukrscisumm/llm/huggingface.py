@@ -19,8 +19,155 @@ from ukrscisumm.llm.config import ModelConfig
 logger = logging.getLogger(__name__)
 
 
+def is_gemma3_checkpoint(checkpoint: Any) -> bool:
+    """Return whether a checkpoint uses the multimodal Gemma 3 conditional generation wrapper.
+
+    Args:
+        checkpoint: A Transformers checkpoint configuration.
+
+    Returns:
+        True for Gemma 3 checkpoints requiring the native processor and model class.
+    """
+    return checkpoint.model_type == "gemma3"
+
+
+def checkpoint_options(config: ModelConfig) -> dict[str, Any]:
+    """Return artifact selection options shared by every checkpoint loader.
+
+    Args:
+        config: Checkpoint identifier, revision, and cache settings.
+
+    Returns:
+        Keyword arguments for Transformers loaders with custom remote code disabled.
+    """
+    return {
+        "revision": config.revision,
+        "local_files_only": config.local_files_only,
+        "trust_remote_code": False,
+    }
+
+
+def load_checkpoint_metadata(config: ModelConfig) -> tuple[Any, Any]:
+    """Load the checkpoint configuration and native tokenizer or processor without weights.
+
+    Gemma 3 checkpoints use AutoProcessor; other decoder-only checkpoints use AutoTokenizer.
+
+    Args:
+        config: Checkpoint identifier, revision, and cache settings.
+
+    Returns:
+        The Transformers checkpoint configuration and its native chat formatter.
+    """
+    transformers = importlib.import_module("transformers")
+    options = checkpoint_options(config)
+    checkpoint = transformers.AutoConfig.from_pretrained(config.model_id, **options)
+    if checkpoint.is_encoder_decoder:
+        raise ValueError("Only decoder-only chat checkpoints are currently supported")
+    processor_class = (
+        transformers.AutoProcessor
+        if is_gemma3_checkpoint(checkpoint)
+        else transformers.AutoTokenizer
+    )
+    return checkpoint, processor_class.from_pretrained(config.model_id, **options)
+
+
+def load_pretrained_model(
+    config: ModelConfig, checkpoint: Any, device_map: str | None
+) -> Any:
+    """Load checkpoint weights with the architecture class and configured precision.
+
+    Args:
+        config: Checkpoint, precision, and attention settings.
+        checkpoint: Configuration returned by load_checkpoint_metadata.
+        device_map: Inference device, or None to keep weights on CPU for trainer placement.
+
+    Returns:
+        The loaded Transformers model.
+    """
+    torch = importlib.import_module("torch")
+    transformers = importlib.import_module("transformers")
+    model_class = (
+        transformers.Gemma3ForConditionalGeneration
+        if is_gemma3_checkpoint(checkpoint)
+        else transformers.AutoModelForCausalLM
+    )
+    options: dict[str, Any] = {
+        **checkpoint_options(config),
+        "config": checkpoint,
+        "device_map": device_map,
+        "dtype": "auto" if config.dtype == "auto" else getattr(torch, config.dtype),
+    }
+    if config.attn_implementation is not None:
+        options["attn_implementation"] = config.attn_implementation
+    return model_class.from_pretrained(config.model_id, **options)
+
+
+def checkpoint_revision(checkpoint: Any, config: ModelConfig) -> str | None:
+    """Return the resolved Hub commit, or the requested revision when none was resolved.
+
+    Args:
+        checkpoint: A loaded Transformers checkpoint configuration.
+        config: Model settings with the optional requested revision.
+
+    Returns:
+        The best available checkpoint revision identifier.
+    """
+    return getattr(checkpoint, "_commit_hash", None) or config.revision
+
+
+def load_inference_adapter(
+    model: Any,
+    adapter_path: str,
+    model_id: str,
+    revision: str | None,
+    local_files_only: bool,
+) -> Any:
+    """Attach a saved PEFT adapter for inference without merging or enabling training.
+
+    Fail when the adapter records a different base checkpoint or base revision, or when
+    any parameter remains trainable or outside the base model device.
+
+    Args:
+        model: Loaded base model on its execution device.
+        adapter_path: Local directory or Hub identifier of the PEFT adapter.
+        model_id: Base checkpoint identifier the adapter must have been trained on.
+        revision: Resolved base checkpoint revision, or None when unavailable.
+        local_files_only: Whether a Hub adapter must come from the local cache.
+
+    Returns:
+        The adapted model in evaluation mode.
+    """
+    peft = importlib.import_module("peft")
+    adapter = peft.PeftConfig.from_pretrained(
+        adapter_path, local_files_only=local_files_only
+    )
+    if adapter.base_model_name_or_path not in (None, model_id):
+        raise ValueError(
+            f"Adapter {adapter_path!r} was trained on "
+            f"{adapter.base_model_name_or_path!r}, not {model_id!r}"
+        )
+    if None not in (adapter.revision, revision) and adapter.revision != revision:
+        raise ValueError(
+            f"Adapter {adapter_path!r} was trained on revision "
+            f"{adapter.revision!r}, not {revision!r}"
+        )
+    adapted = peft.PeftModel.from_pretrained(
+        model,
+        adapter_path,
+        config=adapter,
+        is_trainable=False,
+        local_files_only=local_files_only,
+    ).eval()
+    parameters = list(adapted.parameters())
+    if any(parameter.requires_grad for parameter in parameters):
+        raise ValueError("Inference adapter loading left trainable parameters")
+    if any(str(parameter.device) != str(model.device) for parameter in parameters):
+        raise ValueError(f"Adapter parameters are not all on {model.device}")
+    return adapted
+
+
 class HuggingFaceBackend:
-    """A lazily constructed, single-device Transformers text inference backend.
+    """A lazily constructed, single-device Transformers text inference backend with optional LoRA.
 
     Args:
         config: Validated checkpoint and runtime settings.
@@ -73,27 +220,8 @@ class HuggingFaceBackend:
         """
         if self._processor is not None:
             return
-        options = {
-            "revision": self._config.revision,
-            "local_files_only": self._config.local_files_only,
-            "trust_remote_code": False,
-        }
         try:
-            transformers = importlib.import_module("transformers")
-            checkpoint = transformers.AutoConfig.from_pretrained(
-                self._config.model_id, **options
-            )
-            if checkpoint.is_encoder_decoder:
-                raise ValueError(
-                    "Only decoder-only chat checkpoints are currently supported"
-                )
-            is_gemma3 = checkpoint.model_type == "gemma3"
-            processor_class = (
-                transformers.AutoProcessor if is_gemma3 else transformers.AutoTokenizer
-            )
-            processor = processor_class.from_pretrained(
-                self._config.model_id, **options
-            )
+            checkpoint, processor = load_checkpoint_metadata(self._config)
         except Exception as error:
             raise ModelLoadError(
                 f"Could not prepare tokenizer for {self._config.model_id!r}: {error}. "
@@ -102,7 +230,7 @@ class HuggingFaceBackend:
         self._checkpoint, self._processor, self._is_gemma3 = (
             checkpoint,
             processor,
-            is_gemma3,
+            is_gemma3_checkpoint(checkpoint),
         )
 
     def _prepare_inputs(self, messages: Sequence[Message]) -> Any:
@@ -151,8 +279,7 @@ class HuggingFaceBackend:
             input_tokens=inputs["input_ids"].shape[-1],
             context_limit=context if type(context) is int and context > 0 else None,
             model_id=self._config.model_id,
-            revision=getattr(self._checkpoint, "_commit_hash", None)
-            or self._config.revision,
+            revision=checkpoint_revision(self._checkpoint, self._config),
         )
 
     def count_tokens(self, text: str) -> int:
@@ -204,17 +331,18 @@ class HuggingFaceBackend:
         """Explicitly initialize the checkpoint once, preserving standard Hub auth and caching.
 
         Import the optional runtime, validate the execution device, and select loading
-        classes from the checkpoint architecture. Publish the loaded state only after
+        classes from the checkpoint architecture. Attach the configured LoRA adapter in
+        inference mode when adapter_path is set. Publish the loaded state only after
         initialization succeeds. ModelLoadError retains the original failure as its cause.
 
         Returns:
-            The effective checkpoint, device, weight precision, and available revision.
+            The effective checkpoint, device, weight precision, revision, and adapter.
         """
         if self._runtime is not None:
             return self._runtime
         try:
             torch = importlib.import_module("torch")
-            transformers = importlib.import_module("transformers")
+            importlib.import_module("transformers")
         except (ImportError, OSError, RuntimeError) as error:
             raise ModelLoadError(
                 f"Could not import inference dependencies: {error}. "
@@ -223,19 +351,16 @@ class HuggingFaceBackend:
             ) from error
         device = self._resolve_device(torch)
         logger.info(
-            "Loading model_id=%s revision=%s device=%s dtype=%s attention=%s local_files_only=%s",
+            "Loading model_id=%s revision=%s device=%s dtype=%s attention=%s "
+            "local_files_only=%s adapter_path=%s",
             self._config.model_id,
             self._config.revision,
             device,
             self._config.dtype,
             self._config.attn_implementation,
             self._config.local_files_only,
+            self._config.adapter_path,
         )
-        artifact_options = {
-            "revision": self._config.revision,
-            "local_files_only": self._config.local_files_only,
-            "trust_remote_code": False,
-        }
         try:
             self.prepare_tokenizer()
             checkpoint = self._checkpoint
@@ -251,41 +376,33 @@ class HuggingFaceBackend:
                         raise ValueError(
                             f"{device} does not support native bfloat16 execution"
                         )
-            is_gemma3 = self._is_gemma3
-            model_class = (
-                transformers.Gemma3ForConditionalGeneration
-                if is_gemma3
-                else transformers.AutoModelForCausalLM
-            )
-            model_options = {
-                **artifact_options,
-                "config": checkpoint,
-                "device_map": device,
-                "dtype": "auto" if dtype == "auto" else getattr(torch, dtype),
-            }
-            if self._config.attn_implementation is not None:
-                model_options["attn_implementation"] = self._config.attn_implementation
-            model = model_class.from_pretrained(
-                self._config.model_id, **model_options
-            ).eval()
+            model = load_pretrained_model(self._config, checkpoint, device).eval()
             if str(model.device) != device:
                 raise ValueError(
                     f"Requested {device}, but the model loaded on {model.device}"
+                )
+            revision = checkpoint_revision(checkpoint, self._config)
+            if self._config.adapter_path is not None:
+                model = load_inference_adapter(
+                    model,
+                    self._config.adapter_path,
+                    self._config.model_id,
+                    revision,
+                    self._config.local_files_only,
                 )
             runtime = RuntimeInfo(
                 model_id=self._config.model_id,
                 device=str(model.device),
                 dtype=str(model.dtype),
-                revision=getattr(checkpoint, "_commit_hash", None)
-                or self._config.revision,
+                revision=revision,
+                adapter_path=self._config.adapter_path,
             )
         except Exception as error:
             raise ModelLoadError(
                 f"Could not load {self._config.model_id!r} on {device}: {error}. "
                 "Check inference dependencies, checkpoint access/cache, and available memory."
             ) from error
-        self._torch, self._model = torch, model
-        self._is_gemma3, self._runtime = is_gemma3, runtime
+        self._torch, self._model, self._runtime = torch, model, runtime
         logger.info("Loaded inference runtime: %s", runtime)
         return runtime
 

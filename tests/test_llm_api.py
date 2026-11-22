@@ -216,3 +216,13 @@ def test_application_can_use_shared_contract_without_a_model() -> None:
     assert result.text == "Обробка природної мови аналізує людську мову."
     assert result.input_tokens is None
     assert result.output_tokens is None
+
+
+def test_model_config_accepts_optional_adapter_path(tmp_path: Path) -> None:
+    """Keep base inference configuration unchanged and validate an adapter override."""
+    path = tmp_path / "model.toml"
+    path.write_text('model_id = "org/model"\nadapter_path = "outputs/run/adapter"\n')
+    assert load_model_config(path).adapter_path == "outputs/run/adapter"
+    assert load_model_config("config/lapa.toml").adapter_path is None
+    with pytest.raises(ValueError, match="adapter_path"):
+        ModelConfig("org/model", adapter_path=" ")

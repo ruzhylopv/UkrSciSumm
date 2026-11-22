@@ -25,7 +25,15 @@ class Message:
             raise ValueError("content must be a nonempty string")
 
 
-def _is_finite_number(value: object) -> bool:
+def is_finite_number(value: object) -> bool:
+    """Return whether a value is a finite real number and not a boolean.
+
+    Args:
+        value: Any configuration value.
+
+    Returns:
+        True for finite int or float values excluding bool.
+    """
     return (
         isinstance(value, (float, int))
         and not isinstance(value, bool)
@@ -54,10 +62,10 @@ class GenerationConfig:
             type(self.max_new_tokens) is not int or self.max_new_tokens <= 0
         ):
             raise ValueError("max_new_tokens must be a positive integer or None")
-        if not _is_finite_number(self.temperature) or self.temperature < 0:
+        if not is_finite_number(self.temperature) or self.temperature < 0:
             raise ValueError("temperature must be finite and nonnegative")
         if self.top_p is not None and (
-            not _is_finite_number(self.top_p) or not 0 < self.top_p <= 1
+            not is_finite_number(self.top_p) or not 0 < self.top_p <= 1
         ):
             raise ValueError("top_p must be in (0, 1]")
         if self.top_k is not None and (type(self.top_k) is not int or self.top_k <= 0):
@@ -94,12 +102,14 @@ class RuntimeInfo:
         device: The actual execution device.
         dtype: The actual model weight precision.
         revision: The resolved checkpoint revision, or None when unavailable.
+        adapter_path: The attached inference adapter, or None for the base checkpoint.
     """
 
     model_id: str
     device: str
     dtype: str
     revision: str | None = None
+    adapter_path: str | None = None
 
 
 class ModelLoadError(RuntimeError):

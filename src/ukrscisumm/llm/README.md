@@ -28,6 +28,7 @@ Root settings:
 - `local_files_only`: default `false`; set `true` to require local artifacts.
 - `max_auto_output_tokens`: positive output cap required when `max_new_tokens` is
   `None`; the Lapa configuration sets it to 4096.
+- `adapter_path`: optional PEFT LoRA adapter directory or Hub ID; omitted by default.
 
 Generation settings belong in `[generation]`. Omitted values use
 `max_new_tokens=256` and `temperature=0.0`. Zero temperature selects greedy decoding;
@@ -80,7 +81,13 @@ the completion, model ID, token counts, and effective output budget.
 
 The backend owns loading, native chat templates, inference mode, and decoding.
 Gemma 3 uses `Gemma3ForConditionalGeneration` with `AutoProcessor`; other supported
-decoder-only models use `AutoModelForCausalLM` with `AutoTokenizer`. Gemma accepts
+decoder-only models use `AutoModelForCausalLM` with `AutoTokenizer`. These rules live in
+`load_checkpoint_metadata()` and `load_pretrained_model()`, which LoRA training reuses.
+With `adapter_path`, `load()` attaches the adapter through `PeftModel.from_pretrained`
+with `is_trainable=False`, without merging. It fails when the adapter's recorded base
+model or base revision differs from the loaded checkpoint, or when any parameter stays
+trainable. `RuntimeInfo.adapter_path` reports the attached adapter; `GenerationResult`
+keeps the base `model_id`. Adapter loading needs `peft` from the `training` extra. Gemma accepts
 an optional initial system turn, alternating user/assistant turns, and a final user
 turn. Custom remote code is disabled. Backend errors retain their original cause.
 Checkpoint generation presets are preserved; request parameters override only the
@@ -118,5 +125,6 @@ to the smoke command. Prepare Python dependencies separately for offline install
 Lapa's BF16 weights alone occupy roughly 24 GB; runtime allocations and KV cache
 require additional memory. Real Lapa loading, CUDA/BF16/SDPA execution, memory use,
 and Ukrainian output have not been verified on GH200. No local model downloads or
-execution were performed. LoRA, SFT, multimodal input, batching, serving, and
+execution were performed. LoRA training is described in
+[training](../training/README.md). Multimodal input, batching, serving, and
 summarization benchmarks are outside the current implementation.
