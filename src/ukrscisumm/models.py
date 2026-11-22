@@ -67,17 +67,77 @@ class FileRole(BaseModel):
 
 
 class DocumentRoles(BaseModel):
-    """Roles of all files of a document, silver/{doc_id}/roles.json.
+    """Roles of the PDFs an item owns, silver/{item}/roles.json, written for items holding exactly
+    one dissertation and one autoreferat until the item-based steps 2 to 5 are replaced.
 
     Attributes:
-        doc_id: Document id.
+        doc_id: Bronze item id.
         counts: Number of files per role.
-        files: Every PDF with its role.
+        files: Every PDF the item owns, with its role.
     """
 
     doc_id: str
     counts: dict[str, int]
     files: list[FileRole]
+
+
+class RoleSignals(BaseModel):
+    """What classification reads about one PDF as uploaded to one item.
+
+    Attributes:
+        file: File name in the bronze folder.
+        description: dc.description of the bitstream, empty without one.
+        pages: Page count, None if the PDF could not be read.
+        title: Text of the title page on one line, None for a scan, a blank cover or an
+            unreadable PDF.
+        error: Why the PDF could not be read.
+        role_guess: Prefilter role_guess of the item when this is its only PDF, else None.
+    """
+
+    file: str
+    description: str
+    pages: int | None
+    title: str | None
+    error: str | None
+    role_guess: str | None = None
+
+
+class DocumentRecord(BaseModel):
+    """One distinct PDF of bronze, silver/documents/{doc_id}/document.json.
+
+    Attributes:
+        doc_id: «d-» and the first 12 hex digits of the SHA-256.
+        sha256: SHA-256 of the PDF.
+        owner: Item the document belongs to; only it contributes repository fields.
+        also_in: Other items holding the same file.
+        owned_by: How the owner was chosen: only (one item holds it), author (the title page
+            names the item's author), role_counts (the only item left with one dissertation and
+            one autoreferat) or fetched_at (the earliest fetched item).
+        file: File name in the owner's bronze folder.
+        pages: Page count, None if the PDF could not be read.
+        error: Why the PDF could not be read.
+        title_page: Text of the title page on one line, None without one.
+        role: dissertation, autoreferat, review or other.
+        decided_by: Signal that decided the role, pages for a dissertation too short to be one,
+            None when no signal answered.
+        votes: Role suggested by every signal (title, name, desc, repository, pages), None if it
+            is silent.
+        conflict: Whether the signals suggest different roles.
+    """
+
+    doc_id: str
+    sha256: str
+    owner: str
+    also_in: list[str]
+    owned_by: str
+    file: str
+    pages: int | None
+    error: str | None
+    title_page: str | None
+    role: str
+    decided_by: str | None
+    votes: dict[str, str | None]
+    conflict: bool
 
 
 class MetaField(BaseModel):

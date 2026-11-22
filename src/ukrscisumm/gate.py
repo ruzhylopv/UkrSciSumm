@@ -6,7 +6,7 @@ from typing import Any
 from ukrscisumm.document import Document
 from ukrscisumm.models import Autoreferat, Check, Dissertation, DocumentRoles, GateResult, Receipt
 from ukrscisumm.pdf import pdftotext_version
-from ukrscisumm.pipeline import Layers, load_diagnostics, silver_docs, update_diagnostics
+from ukrscisumm.pipeline import Layers, load_diagnostics, paired_items, update_diagnostics
 from ukrscisumm.settings import load_settings
 from ukrscisumm.storage import load_json, load_json_if_exists, markdown_table, save_json, write_text
 from ukrscisumm.structure import PARSER
@@ -315,7 +315,7 @@ def run_gate(root: Path) -> None:
     previous = (load_json_if_exists(report_json) or {}).get("documents", {})
 
     results = {}
-    for doc_id in silver_docs(layers):
+    for doc_id in paired_items(layers):
         result = check_document(layers, doc_id)
         update_diagnostics(layers, doc_id, "inputs", input_hashes(layers, doc_id))
         update_diagnostics(layers, doc_id, "versions", versions)

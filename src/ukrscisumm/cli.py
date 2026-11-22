@@ -1,10 +1,9 @@
-import logging
-import sys
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
+from ukrscisumm.classify import run_classify
 from ukrscisumm.fetch import (
     ListingMethod,
     PoliteSession,
@@ -16,13 +15,13 @@ from ukrscisumm.fetch import (
 from ukrscisumm.funnel import write_funnel
 from ukrscisumm.gate import run_gate
 from ukrscisumm.meta import run_meta
-from ukrscisumm.pipeline import Layers
+from ukrscisumm.pipeline import Layers, configure_logging
 from ukrscisumm.prefilter import run_prefilter
 from ukrscisumm.repositories import filter_repositories
-from ukrscisumm.roles import run_roles
 from ukrscisumm.settings import DATA_ROOT, REPOSITORY_ROOT, load_settings
 from ukrscisumm.stone import harvest_repositories
 from ukrscisumm.structure import run_structure
+from ukrscisumm.subset import draw_subset, materialize_subset, write_subset_manifest
 from ukrscisumm.texts import run_texts
 
 app = typer.Typer(
@@ -33,19 +32,13 @@ RootOption = Annotated[
     Path, typer.Option(help="Data root holding stone/, bronze/, silver/, quarantine/.")
 ]
 MANIFESTS = REPOSITORY_ROOT / "manifests"
-SILVER_STEPS = (run_roles, run_texts, run_meta, run_structure, run_gate)
+SILVER_STEPS = (run_classify, run_texts, run_meta, run_structure, run_gate)
 
 
 @app.callback()
-def configure_logging() -> None:
+def main() -> None:
     """Log to stdout with a timestamp, level and logger name."""
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        datefmt="%Y-%m-%dT%H:%M:%S",
-        stream=sys.stdout,
-        force=True,
-    )
+    configure_logging()
 
 
 @app.command()
@@ -128,6 +121,26 @@ def probe_repositories(
 
 
 @app.command()
+def subset(
+    draw: Annotated[
+        bool, typer.Option(help="Draw the list again from the full root and overwrite it.")
+    ] = False,
+    target_items: Annotated[int, typer.Option(help="Approximate items when drawing.")] = 500,
+    manifest: Annotated[
+        Path, typer.Option(help="Bronze folder names, one per line, «#» starts a comment.")
+    ] = MANIFESTS
+    / "dev-subset.txt",
+    source: Annotated[Path, typer.Option(help="Full data root to link to.")] = DATA_ROOT,
+    root: Annotated[Path, typer.Option(help="Subset data root to build.")] = REPOSITORY_ROOT
+    / ".data-dev",
+) -> None:
+    """Build the development data root of symlinks to the bronze items of the subset list."""
+    if draw:
+        write_subset_manifest(manifest, draw_subset(source, target_items), target_items)
+    materialize_subset(source, root, read_handle_list(manifest))
+
+
+@app.command()
 def bronze(root: RootOption = DATA_ROOT) -> None:
     """Run bronze steps 1 and 2: stone -> prefilter -> fetch."""
     run_prefilter(root)
@@ -135,9 +148,14 @@ def bronze(root: RootOption = DATA_ROOT) -> None:
 
 
 @app.command()
-def roles(root: RootOption = DATA_ROOT) -> None:
-    """Step 1: assign roles to bronze files; rebuilds silver/ and quarantine/."""
-    run_roles(root)
+def classify(
+    refresh: Annotated[
+        bool, typer.Option(help="Classify documents that already have a document.json.")
+    ] = False,
+    root: RootOption = DATA_ROOT,
+) -> None:
+    """Step 1: classify every bronze PDF as a document; incremental, see --refresh."""
+    run_classify(root, refresh)
 
 
 @app.command()

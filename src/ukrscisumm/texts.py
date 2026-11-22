@@ -7,12 +7,18 @@ from typing import Any
 from ukrscisumm.glyphs import fix_glyphs, is_broken
 from ukrscisumm.models import DocumentRoles
 from ukrscisumm.pdf import pdftotext
-from ukrscisumm.pipeline import DocumentRejected, Layers, run_step, silver_docs, update_diagnostics
+from ukrscisumm.pipeline import (
+    TEXT_ROLES,
+    DocumentRejected,
+    Layers,
+    paired_items,
+    run_step,
+    update_diagnostics,
+)
 from ukrscisumm.settings import load_settings
 from ukrscisumm.storage import load_json, write_pages
 from ukrscisumm.text import cyrillic_ratio
 
-TEXT_ROLES = ("dissertation", "autoreferat")
 PAGE_NUMBER = re.compile(r"^[-–—\s]*\d{1,4}[-–—\s]*$")
 
 
@@ -213,4 +219,4 @@ def run_texts(root: Path) -> None:
         root: Data root.
     """
     layers = Layers(root)
-    run_step(layers, "text", silver_docs(layers), lambda doc_id: extract_document(layers, doc_id))
+    run_step(layers, "text", paired_items(layers), lambda doc_id: extract_document(layers, doc_id))

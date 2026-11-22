@@ -5,7 +5,7 @@ from ukrscisumm.autoreferat import parse_autoreferat
 from ukrscisumm.dissertation import parse_dissertation
 from ukrscisumm.document import Document
 from ukrscisumm.models import Autoreferat, Dissertation
-from ukrscisumm.pipeline import Layers, run_step, silver_docs, update_diagnostics
+from ukrscisumm.pipeline import Layers, paired_items, run_step, update_diagnostics
 from ukrscisumm.storage import save_json
 
 PARSER = "structure/1"
@@ -121,5 +121,5 @@ def run_structure(root: Path) -> None:
     """
     layers = Layers(root)
     run_step(
-        layers, "structure", silver_docs(layers), lambda doc_id: recover_structure(layers, doc_id)
+        layers, "structure", paired_items(layers), lambda doc_id: recover_structure(layers, doc_id)
     )

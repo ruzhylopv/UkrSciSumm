@@ -50,14 +50,26 @@ class ProbeSettings(BaseModel):
     workers: int
 
 
+class StepSettings(BaseModel):
+    """Options shared by the silver steps.
+
+    Attributes:
+        workers: Documents processed in parallel processes; poppler dominates the cost.
+    """
+
+    workers: int
+
+
 class RolesSettings(BaseModel):
-    """Thresholds of step 1, which assigns a role to every file.
+    """Thresholds of the classify step, which assigns a role to every PDF.
 
     Attributes:
         title_pages: Pages searched for the title page.
         min_title_chars: Fewer characters mean a scan or a blank cover, not a usable title page.
-        autoreferat_pages: Inclusive page count range of an autoreferat.
-        min_dissertation_pages: Smallest page count of a dissertation.
+        autoreferat_pages: Inclusive page count range of an autoreferat; it confirms a role
+            but never decides one alone.
+        min_dissertation_pages: Smallest page count of a dissertation; a shorter PDF is never
+            one, whatever its title says.
     """
 
     title_pages: int
@@ -124,7 +136,8 @@ class PipelineSettings(BaseModel):
     Attributes:
         fetch: Options of the DSpace fetcher.
         probe: Options of the repository probe.
-        roles: Thresholds of step 1.
+        pipeline: Options shared by the silver steps.
+        roles: Thresholds of the classify step.
         texts: Thresholds of step 2.
         meta: Options of step 3.
         structure: Thresholds of step 4.
@@ -133,6 +146,7 @@ class PipelineSettings(BaseModel):
 
     fetch: FetchSettings
     probe: ProbeSettings
+    pipeline: StepSettings
     roles: RolesSettings
     texts: TextsSettings
     meta: MetaSettings

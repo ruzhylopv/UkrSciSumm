@@ -226,3 +226,5 @@ __marimo__/
 *.pdf
 
 .DS_Store
+.data-dev
+.data-local

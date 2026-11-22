@@ -13,6 +13,9 @@ timeout_seconds = 20
 retries = 1
 workers = 8
 
+[pipeline]
+workers = 8
+
 [roles]
 title_pages = 3
 min_title_chars = 100

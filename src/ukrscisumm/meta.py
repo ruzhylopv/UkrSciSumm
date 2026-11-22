@@ -5,7 +5,7 @@ from typing import Any
 
 from ukrscisumm.degrees import field_for_code, parse_council, parse_degree
 from ukrscisumm.models import MetaField
-from ukrscisumm.pipeline import Layers, run_step, silver_docs, update_diagnostics
+from ukrscisumm.pipeline import Layers, paired_items, run_step, update_diagnostics
 from ukrscisumm.settings import load_settings
 from ukrscisumm.storage import load_json, load_json_if_exists, read_pages, save_json
 from ukrscisumm.text import MONTHS, has_cyrillic, is_ukrainian, squash, strip_name, translit
@@ -437,5 +437,5 @@ def run_meta(root: Path) -> None:
     layers = Layers(root)
     slugs: set[str] = set()
     run_step(
-        layers, "meta", silver_docs(layers), lambda doc_id: collect_meta(layers, doc_id, slugs)
+        layers, "meta", paired_items(layers), lambda doc_id: collect_meta(layers, doc_id, slugs)
     )
