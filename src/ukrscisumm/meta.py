@@ -1,20 +1,24 @@
 import json
 import re
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from ukrscisumm.degrees import field_for_code, parse_council, parse_degree
-from ukrscisumm.models import MetaField
-from ukrscisumm.pipeline import (
-    Layers,
-    item_clean_texts,
-    paired_items,
-    run_step,
-    update_diagnostics,
+from ukrscisumm.keys import author_key, fold_word, title_key, udc_key
+from ukrscisumm.models import (
+    DocumentMeta,
+    DocumentRecord,
+    MatchKeys,
+    MetaConflict,
+    MetaField,
+    Receipt,
 )
+from ukrscisumm.pipeline import Layers, extracted_docs, run_step, update_diagnostics
 from ukrscisumm.settings import load_settings
 from ukrscisumm.storage import load_json, load_json_if_exists, read_pages, save_json
-from ukrscisumm.text import MONTHS, has_cyrillic, is_ukrainian, squash, strip_name, translit
+from ukrscisumm.text import MONTHS, has_cyrillic, is_ukrainian, squash, strip_name
 
 SPECIALTY_OLD = re.compile(r"(\d{2}\.\d{2}\.\d{2})")
 SPECIALTY_NEW = re.compile(r"(?:спеціальн\w*|^)\s*[:–—-]?\s*(\d{3})\b", re.I | re.M)
@@ -32,20 +36,58 @@ REPOSITORY_FIELDS = (
     "institution",
     "source_url",
 )
-PDF_FIELDS = (
+BOTH_ROLES_FIELDS = (
     "specialty_code",
     "specialty_name",
-    "defense_date",
-    "defense_year_line",
-    "council",
-    "done_at",
     "author_full",
     "degree_level",
     "degree_field",
     "year_title_page",
+    "title_pdf",
+    "supervisor",
+    "udc",
 )
-REQUIRED = ("title", "author", "specialty_code", "degree_level", "council", "defense_year", "field")
+AUTOREFERAT_FIELDS = ("defense_date", "defense_year_line", "council", "done_at")
+ROLE_FIELDS = {
+    "dissertation": BOTH_ROLES_FIELDS,
+    "autoreferat": BOTH_ROLES_FIELDS + AUTOREFERAT_FIELDS,
+}
+REQUIRED = {
+    "dissertation": ("title", "author", "specialty_code", "degree_level", "defense_year", "field"),
+    "autoreferat": (
+        "title",
+        "author",
+        "specialty_code",
+        "degree_level",
+        "council",
+        "defense_year",
+        "field",
+    ),
+}
 SUBJECT_CATEGORIES = "Research Subject Categories"
+NAME_WORD = r"[А-ЯІЇЄҐ][А-ЯІЇЄҐа-яіїєґ'’ʼ-]+"
+PATRONYMIC = r"[А-ЯІЇЄҐ][А-ЯІЇЄҐа-яіїєґ'’ʼ-]*(?:ович|евич|йович|ьович|івна|ївна|овна|евна|ична|ич)"
+INITIALS = r"[А-ЯІЇЄҐ]\.\s?[А-ЯІЇЄҐ]\."
+SUPERVISOR_MARK = re.compile(r"Науков\w+\s+(?:керівник|консультант)\w*", re.I)
+SUPERVISOR_NAME = re.compile(
+    rf"(?:{NAME_WORD}\s+{NAME_WORD}\s+(?:{PATRONYMIC})\b|{NAME_WORD}\s+{INITIALS}|"
+    rf"{INITIALS}\s+{NAME_WORD})",
+    re.I,
+)
+SUPERVISOR_WINDOW = 300
+UDC_LINE = re.compile(r"УДК\s*(.*)")
+SPACED_UDC = re.compile(r"^У\s?Д\s?К\b")
+UDC_CHARS = re.compile(r"[\d.:()+/=\-–\"“”’ʼ']+")
+AUTHOR_LINE = re.compile(rf"{NAME_WORD}(?:\s+{NAME_WORD}){{1,2}}")
+TITLE_SKIP = re.compile(r"^\s*(дисертація|автореферат|на\s+тему|рукопис)\W*$", re.I)
+TITLE_STOP = re.compile(
+    r"^\s*(спеціальн|подається|на\s+здобуття|дисертації\s|на\s+правах|кваліфікаційна|"
+    r"науков\w+\s+(керівник|консультант)|\d{2}\.\d{2}\.\d{2}|\d{2,3}\s*[–—-]|галузь\s+знань|"
+    r"(дисертація|автореферат)\s+\S|захист\s|робот[ауи]\s+викона)",
+    re.I,
+)
+MIN_TITLE_CHARS = 10
+MAX_TITLE_CHARS = 400
 
 
 def meta_field(value: Any, provenance: str, source: str) -> MetaField | None:
@@ -91,15 +133,17 @@ def first(values: list[str]) -> str | None:
 
 
 def from_repository(
-    item: dict[str, Any], collection: dict[str, Any]
+    item: dict[str, Any], collection_name: str, collection_path: str
 ) -> dict[str, MetaField | None]:
     """Collect metadata from the repository: item.json fields, the degree, specialty and year in
-    dc.identifier.citation, and the council in the collection name, e.g.
-    «Д 64.051.13 (Фізико-математичні науки)».
+    dc.identifier.citation, and the council in the collection path, which holds the council
+    often only in a community above the collection, e.g.
+    «Дисертації > Дисертації, прийняті до захисту > Спеціалізована вчена рада Д 41.086.04».
 
     Args:
-        item: Raw item.json.
-        collection: Raw collection.json, empty if the item has no owning collection.
+        item: Raw item.json of the owner item.
+        collection_name: Name of the owning collection, empty without one.
+        collection_path: Community and collection names joined by «>», empty without one.
 
     Returns:
         Field per name, None where the repository has no value.
@@ -138,15 +182,51 @@ def from_repository(
     year = CITATION_YEAR.search(citation)
     put("year_citation", int(year.group(1)) if year else None, "dc.identifier.citation")
 
-    name = squash(collection.get("name") or "")
-    put("council", parse_council(name), "collection.json name")
-    council_field = re.search(r"\(([^)]+)\)", name)
+    put("collection_path", squash(collection_path) or None, "stone collections.json path")
+    put(
+        "council",
+        parse_council(squash(collection_path)) or parse_council(squash(collection_name)),
+        "stone collections.json path",
+    )
+    council_field = re.search(r"\(([^)]+)\)", squash(collection_name))
     put(
         "council_field",
         council_field.group(1).lower() if council_field else None,
         "collection.json name",
     )
     return fields
+
+
+@cache
+def stone_collections(path: Path) -> dict[str, Any]:
+    """Read the collections.json of a stone repository once per process.
+
+    Args:
+        path: stone/{netloc}/collections.json.
+
+    Returns:
+        Collection uuid to {"handle", "name", "path"}, empty when the repository is not in stone.
+    """
+    return load_json_if_exists(path) or {}
+
+
+def read_collection(layers: Layers, owner: str) -> tuple[str, str]:
+    """Find the name and the full path of the collection an item belongs to: the uuid comes from
+    the item's bronze collection.json and the path from the stone harvest of its repository.
+
+    Args:
+        layers: Data layers.
+        owner: Bronze item id.
+
+    Returns:
+        Collection name and path, empty strings without a collection or a stone harvest.
+    """
+    folder = layers.bronze / owner
+    collection = load_json_if_exists(folder / "collection.json") or {}
+    receipt = Receipt.model_validate(load_json(folder / "receipt.json"))
+    stone = stone_collections(layers.stone / urlparse(receipt.api_base).netloc / "collections.json")
+    known = stone.get(collection.get("uuid"), {})
+    return known.get("name") or collection.get("name") or "", known.get("path") or ""
 
 
 def specialty_on(text: str) -> tuple[str | None, str | None]:
@@ -206,8 +286,49 @@ def done_at_on(text: str) -> str | None:
     return strip_name(match.group(1))[:400] if match else None
 
 
+def page_lines(text: str) -> list[str]:
+    """Split a title page into stripped non-empty lines, with a letter-spaced «У Д К» repaired.
+
+    Args:
+        text: Page text with its lines.
+
+    Returns:
+        The lines in order.
+    """
+    return [SPACED_UDC.sub("УДК", line.strip()) for line in text.split("\n") if line.strip()]
+
+
+def author_line_index(lines: list[str], surname: str | None) -> int | None:
+    """Find the line of a title page that holds the author's name: a line of two or three words
+    starting with the repository surname (Russian and Ukrainian spellings are equal), else the
+    line above «УДК» when it ends in a patronymic.
+
+    Args:
+        lines: Non-empty lines of the page.
+        surname: Surname from the repository, None without one.
+
+    Returns:
+        The line index, None if absent.
+    """
+    if surname:
+        for i, line in enumerate(lines):
+            words = line.split()
+            if (
+                2 <= len(words) <= 4
+                and fold_word(words[0].strip(",")) == fold_word(surname)
+                and all(re.fullmatch(r"[\w'’ʼ.,-]+", word) for word in words)
+            ):
+                return i
+    udc_at = next((i for i, line in enumerate(lines) if line.startswith("УДК")), None)
+    if udc_at:
+        candidate = squash(lines[udc_at - 1])
+        if AUTHOR_LINE.fullmatch(candidate) and re.search(PATRONYMIC + r"$", candidate, re.I):
+            return udc_at - 1
+    return None
+
+
 def full_name_on(text: str, surname: str | None) -> str | None:
-    """Find the author's full name: a line of three words starting with the surname.
+    """Find the author's full name on a title page.
 
     Args:
         text: Page text with its lines.
@@ -216,16 +337,79 @@ def full_name_on(text: str, surname: str | None) -> str | None:
     Returns:
         The full name with capitalized words, None if absent.
     """
-    if not surname:
+    lines = page_lines(text)
+    i = author_line_index(lines, surname)
+    if i is None or len(lines[i].split()) != 3:
         return None
-    for line in text.split("\n"):
-        words = line.split()
-        if (
-            len(words) == 3
-            and words[0].lower() == surname.lower()
-            and all(re.fullmatch(r"[\w'’ʼ-]+", word) for word in words)
-        ):
-            return " ".join(word.capitalize() if word.isupper() else word for word in words)
+    words = lines[i].split()
+    return " ".join(word.capitalize() if word.isupper() else word for word in words)
+
+
+def title_on(text: str, surname: str | None) -> str | None:
+    """Find the work title on a title page: the lines after the author and the «УДК» line, up to
+    the specialty or «Дисертація на здобуття…» / «Автореферат дисертації…». A lone «ДИСЕРТАЦІЯ»
+    or «На тему:» before the title is skipped.
+
+    Args:
+        text: Page text with its lines.
+        surname: Surname from the repository.
+
+    Returns:
+        The title on one line without surrounding quotes, None if not found.
+    """
+    lines = page_lines(text)
+    author_at = author_line_index(lines, surname)
+    anchors = [i for i, line in enumerate(lines) if line.startswith("УДК")]
+    if author_at is not None:
+        anchors.append(author_at)
+    if not anchors:
+        return None
+    title: list[str] = []
+    for line in lines[max(anchors) + 1 :]:
+        if TITLE_STOP.match(line) or (title and TITLE_SKIP.match(line)):
+            break
+        if not TITLE_SKIP.match(line):
+            title.append(line)
+    joined = strip_name(squash(" ".join(title)))
+    return joined if MIN_TITLE_CHARS <= len(joined) <= MAX_TITLE_CHARS else None
+
+
+def supervisor_on(text: str) -> str | None:
+    """Find the scientific supervisor: the first name after «Науковий керівник» or «Науковий
+    консультант», written in full or with initials.
+
+    Args:
+        text: Page text on one line.
+
+    Returns:
+        The name with capitalized words, None if absent.
+    """
+    mark = SUPERVISOR_MARK.search(text)
+    if not mark:
+        return None
+    window = text[mark.end() : mark.end() + SUPERVISOR_WINDOW]
+    name = SUPERVISOR_NAME.search(window)
+    if not name:
+        return None
+    return " ".join(
+        w.capitalize() if w.isupper() and len(w) > 2 else w for w in name.group(0).split()
+    )
+
+
+def udc_on(text: str) -> str | None:
+    """Find the UDC code: «УДК 546.302 - 386 + 547.77» -> «546.302-386+547.77».
+
+    Args:
+        text: Page text with its lines.
+
+    Returns:
+        The code without spaces, None if absent.
+    """
+    for line in page_lines(text):
+        if match := UDC_LINE.match(line):
+            code = "".join(UDC_CHARS.findall(match.group(1).replace(" ", "")))
+            if re.search(r"\d", code):
+                return code.strip(".:-")
     return None
 
 
@@ -243,43 +427,44 @@ def title_year_on(text: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def from_pdf(layers: Layers, doc_id: str, surname: str | None) -> dict[str, list[MetaField]]:
-    """Collect metadata from the title pages, autoreferat first, page by page.
+def from_pdf(
+    layers: Layers, record: DocumentRecord, surname: str | None
+) -> dict[str, list[MetaField]]:
+    """Collect metadata from the document's own title pages, page by page. A role reads only the
+    fields it can state: the council, defense date and place of work are on autoreferat title
+    pages only, the title, supervisor and UDC on both.
 
     Args:
         layers: Data layers.
-        doc_id: Document id.
-        surname: Author's surname, to find the full name.
+        record: The document.
+        surname: Author's surname from the repository, to find the author's line.
 
     Returns:
         Every hit per field in reading order; the first one wins, the rest show conflicts.
     """
-    found: dict[str, list[MetaField | None]] = {key: [] for key in PDF_FIELDS}
+    fields = ROLE_FIELDS[record.role]
+    found: dict[str, list[MetaField | None]] = {key: [] for key in fields}
     title_pages = load_settings().meta.title_pages
-    texts = item_clean_texts(layers, doc_id)
-    for role in ("autoreferat", "dissertation"):
-        pages = read_pages(texts[role], title_pages)
-        for page in pages:
-            text, flat, source = page["text"], squash(page["text"]), f"{role} p.{page['page']}"
-
-            def put(name: str, value: Any) -> None:
-                found[name].append(meta_field(value, "pdf", source))
-
-            code, name = specialty_on(text)
-            if code:
-                put("specialty_code", code)
-                put("specialty_name", name or None)
-            date, year = defense_on(flat)
-            put("defense_date", date)
-            put("defense_year_line", year)
-            put("council", parse_council(flat, r"спеціалізованої\s+вченої\s+ради\s+"))
-            put("done_at", done_at_on(flat))
-            put("author_full", full_name_on(text, surname))
-            level, degree_field = parse_degree(flat, r"ступеня\s+")
-            put("degree_level", level)
-            put("degree_field", degree_field)
-            if page is pages[0]:
-                put("year_title_page", title_year_on(text))
+    pages = read_pages(layers.documents / record.doc_id / "clean.jsonl", title_pages)
+    for page in pages:
+        text, flat, source = page["text"], squash(page["text"]), f"{record.role} p.{page['page']}"
+        values: dict[str, Any] = {}
+        code, name = specialty_on(text)
+        values["specialty_code"] = code
+        values["specialty_name"] = name or None if code else None
+        values["author_full"] = full_name_on(text, surname)
+        values["degree_level"], values["degree_field"] = parse_degree(flat, r"ступеня\s+")
+        values["title_pdf"] = title_on(text, surname)
+        values["supervisor"] = supervisor_on(flat)
+        values["udc"] = udc_on(text)
+        if page is pages[0]:
+            values["year_title_page"] = title_year_on(text)
+        if record.role == "autoreferat":
+            values["defense_date"], values["defense_year_line"] = defense_on(flat)
+            values["council"] = parse_council(flat, r"спеціалізованої\s+вченої\s+ради\s+")
+            values["done_at"] = done_at_on(flat)
+        for key in fields:
+            found[key].append(meta_field(values.get(key), "pdf", source))
     return {key: [value for value in values if value] for key, values in found.items()}
 
 
@@ -298,7 +483,7 @@ def comparable(value: Any) -> str:
 
 
 def pick(
-    name: str, candidates: list[MetaField | None], conflicts: list[dict[str, Any]]
+    name: str, candidates: list[MetaField | None], conflicts: list[MetaConflict]
 ) -> MetaField | None:
     """Choose the first non-empty candidate; disagreeing candidates are recorded, not dropped.
 
@@ -312,7 +497,7 @@ def pick(
     """
     present = [candidate for candidate in candidates if candidate]
     if len({comparable(candidate.value) for candidate in present}) > 1:
-        conflicts.append({"field": name, "candidates": present})
+        conflicts.append(MetaConflict(field=name, candidates=present))
     return present[0] if present else None
 
 
@@ -330,8 +515,20 @@ def as_year(field: MetaField | None) -> MetaField | None:
     return field.model_copy(update={"value": int(field.value[:4])})
 
 
-def build_meta(layers: Layers, doc_id: str) -> dict[str, Any]:
-    """Merge the repository and PDF metadata of a document into the content of meta.json.
+def text_value(field: MetaField | None) -> str | None:
+    """Read the value of a text field.
+
+    Args:
+        field: A field or None.
+
+    Returns:
+        Its value, None for a missing field.
+    """
+    return str(field.value) if field else None
+
+
+def build_meta(layers: Layers, record: DocumentRecord) -> DocumentMeta:
+    """Merge the repository and title page metadata of a document into the content of meta.json.
 
     Sources disagree at times (dc.date.issued 2017 vs a defense on 1 February 2018); one value
     is still chosen by a fixed priority and all candidates go to "conflicts". The title page
@@ -341,26 +538,26 @@ def build_meta(layers: Layers, doc_id: str) -> dict[str, Any]:
 
     Args:
         layers: Data layers.
-        doc_id: Document id.
+        record: The document; its owner item supplies the repository fields.
 
     Returns:
-        Field per name, the derived field, defense year and slug, and the conflicts.
+        The metadata with its match keys and conflicts.
     """
-    item = load_json(layers.bronze / doc_id / "item.json")
-    collection = load_json_if_exists(layers.bronze / doc_id / "collection.json") or {}
-    repository = from_repository(item, collection)
+    item = load_json(layers.bronze / record.owner / "item.json")
+    collection_name, collection_path = read_collection(layers, record.owner)
+    repository = from_repository(item, collection_name, collection_path)
     author = repository["author"]
     surname = str(author.value).split(",")[0].strip() or None if author else None
-    pdf = from_pdf(layers, doc_id, surname)
-    conflicts: list[dict[str, Any]] = []
-    meta: dict[str, Any] = {"doc_id": doc_id}
-    for key in REPOSITORY_FIELDS:
-        meta[key] = repository[key]
+    pdf = from_pdf(layers, record, surname)
+    conflicts: list[MetaConflict] = []
+    chosen: dict[str, MetaField | None] = {key: repository[key] for key in REPOSITORY_FIELDS}
+    chosen["collection_path"] = repository["collection_path"]
 
     def choose(name: str, *candidates: MetaField | None) -> None:
-        meta[name] = pick(name, list(candidates), conflicts)
+        chosen[name] = pick(name, list(candidates), conflicts)
 
-    choose("author_full", *pdf["author_full"][:1])
+    for name in ("author_full", "title_pdf", "supervisor", "udc"):
+        choose(name, *pdf[name][:1])
     choose("specialty_code", *pdf["specialty_code"][:1], repository.get("specialty_code"))
     choose("specialty_name", *pdf["specialty_name"][:1], repository.get("specialty_name"))
     choose("degree_level", repository.get("degree_level"), *pdf["degree_level"][:1])
@@ -370,79 +567,97 @@ def build_meta(layers: Layers, doc_id: str) -> dict[str, Any]:
         *pdf["degree_field"][:1],
         repository["council_field"],
     )
-    choose("council", repository["council"], *pdf["council"][:1])
-    choose("defense_date", *pdf["defense_date"][:1])
-    choose("done_at", *pdf["done_at"][:1])
+    choose("council", repository["council"], *pdf.get("council", [])[:1])
+    choose("defense_date", *pdf.get("defense_date", [])[:1])
+    choose("done_at", *pdf.get("done_at", [])[:1])
 
-    code = meta["specialty_code"].value if meta["specialty_code"] else None
-    branch, how = field_for_code(code)
-    meta["field"] = meta_field(branch, "derived", how or "")
+    code = chosen["specialty_code"].value if chosen["specialty_code"] else None
+    branch, how = field_for_code(str(code) if code else None)
+    chosen["field"] = meta_field(branch, "derived", how or "")
 
     years = [
-        *(pdf["defense_date"][:1] or pdf["defense_year_line"][:1]),
+        *(pdf.get("defense_date", [])[:1] or pdf.get("defense_year_line", [])[:1]),
         *pdf["year_title_page"],
         repository["year_citation"],
         repository["year_issued"],
     ]
-    chosen = pick("year", [as_year(year) for year in years], conflicts)
-    meta["defense_year"] = (
-        meta_field(chosen.value, "derived", f"{chosen.provenance}: {chosen.source}")
-        if chosen
-        else None
+    year = pick("year", [as_year(candidate) for candidate in years], conflicts)
+    chosen["defense_year"] = (
+        meta_field(year.value, "derived", f"{year.provenance}: {year.source}") if year else None
     )
-    surname_latin = translit(surname or "unknown").replace(" ", "-")
-    year = chosen.value if chosen else "nodate"
-    meta["slug"] = meta_field(
-        f"{year}_{surname_latin}_{code or 'nocode'}",
-        "derived",
-        "defense_year + transliterated surname (КМУ 2010) + specialty_code",
+    repository_author = author_key(text_value(repository["author"]))
+    pdf_author = author_key(text_value(chosen["author_full"]))
+    repository_title = title_key(text_value(repository["title"]))
+    pdf_title = title_key(text_value(chosen["title_pdf"]))
+    udc = text_value(chosen["udc"])
+    keys = MatchKeys(
+        author_key=pdf_author or repository_author,
+        author_key_repository=repository_author,
+        author_key_pdf=pdf_author,
+        title_key=pdf_title or repository_title,
+        title_key_repository=repository_title,
+        title_key_pdf=pdf_title,
+        supervisor_key=author_key(text_value(chosen["supervisor"])),
+        udc=udc,
+        udc_key=udc_key(udc),
     )
-    meta["conflicts"] = conflicts
-    return meta
+    return DocumentMeta(
+        doc_id=record.doc_id,
+        role=record.role,
+        owner=record.owner,
+        keys=keys,
+        conflicts=conflicts,
+        **{name: chosen.get(name) for name in DocumentMeta.model_fields if name in chosen},
+    )
 
 
-def collect_meta(layers: Layers, doc_id: str, slugs: set[str]) -> str:
-    """Write silver/{doc_id}/meta.json and list missing fields in diagnostics.json; nothing is
-    quarantined here.
+def collect_meta(layers: Layers, doc_id: str) -> str:
+    """Write silver/documents/{doc_id}/meta.json and list missing fields in diagnostics.json;
+    nothing is quarantined here.
 
     Args:
         layers: Data layers.
         doc_id: Document id.
-        slugs: Slugs taken by earlier documents; two theses by the same surname, year and
-            specialty get the handle suffix appended.
 
     Returns:
-        A log line with the slug, missing fields and conflicts.
+        A log line with the author key, the missing fields and the conflicts.
     """
-    meta = build_meta(layers, doc_id)
-    slug = meta["slug"].value
-    if slug in slugs:
-        slug = f"{slug}_{doc_id.rsplit('-', 1)[-1]}"
-        meta["slug"] = meta["slug"].model_copy(update={"value": slug})
-    slugs.add(slug)
-    save_json(layers.silver / doc_id / "meta.json", meta)
-    missing = [key for key in REQUIRED if not meta.get(key)]
+    record = DocumentRecord.model_validate(load_json(layers.documents / doc_id / "document.json"))
+    meta = build_meta(layers, record)
+    save_json(layers.documents / doc_id / "meta.json", meta)
+    missing = [key for key in REQUIRED[record.role] if not getattr(meta, key)]
     update_diagnostics(
-        layers, doc_id, "meta", {"missing": missing, "conflicts": len(meta["conflicts"])}
+        layers, doc_id, "meta", {"missing": missing, "conflicts": len(meta.conflicts)}
     )
     conflicts = [
-        f"\n  conflict {conflict['field']}: "
+        f"\n  conflict {conflict.field}: "
         + " vs ".join(
-            f"{candidate.value!r} ({candidate.source})" for candidate in conflict["candidates"]
+            f"{candidate.value!r} ({candidate.source})" for candidate in conflict.candidates
         )
-        for conflict in meta["conflicts"]
+        for conflict in meta.conflicts
     ]
-    return slug + (f"  missing={missing}" if missing else "") + "".join(conflicts)
+    return (
+        f"{record.role} {meta.keys.author_key}"
+        + (f"  missing={missing}" if missing else "")
+        + "".join(conflicts)
+    )
 
 
-def run_meta(root: Path) -> None:
-    """Step 3: collect the metadata of every document in silver into meta.json.
+def run_meta(root: Path, should_refresh: bool = False) -> None:
+    """Step 3: collect the metadata of every document with a text into meta.json; documents with
+    a meta.json are skipped unless should_refresh is set.
 
     Args:
         root: Data root.
+        should_refresh: Whether to collect documents again after the code changed.
     """
     layers = Layers(root)
-    slugs: set[str] = set()
     run_step(
-        layers, "meta", paired_items(layers), lambda doc_id: collect_meta(layers, doc_id, slugs)
+        layers,
+        "meta",
+        extracted_docs(layers, "meta"),
+        partial(collect_meta, layers),
+        output=lambda doc_id: layers.documents / doc_id / "meta.json",
+        should_refresh=should_refresh,
+        workers=load_settings().pipeline.workers,
     )

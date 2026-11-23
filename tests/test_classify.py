@@ -5,6 +5,7 @@ import polars as pl
 import pytest
 
 from ukrscisumm import classify
+from ukrscisumm.catalog import run_catalog
 from ukrscisumm.classify import (
     Holder,
     author_on_title,
@@ -208,35 +209,14 @@ def test_classify_collapses_shared_pdf_and_keeps_singletons(bronze: Layers) -> N
     )
     assert len(list(bronze.documents.iterdir())) == 9
     assert len(silver_docs(bronze)) == 7
-    statuses = {o["doc_id"]: o["status"] for o in load_stage(bronze, "roles")}
-    assert statuses == {
-        "onua-1": "ok",
-        "onua-2": "ok",
-        "ekhnuir-1": "skipped",
-        "ekhnuir-2": "skipped",
-        "onua-3": "skipped",
-        "ela-1": "skipped",
-    }
     assert not list(bronze.quarantine.glob("*.json"))
-    roles = load_json(bronze.silver / "onua-1" / "roles.json")
-    assert roles["counts"] == {"dissertation": 1, "autoreferat": 1, "review": 1, "other": 0}
-    assert roles["documents"] == {
-        "autoreferat": document_id(sha_of("Автореферат Ю.Боснюк.pdf")),
-        "dissertation": document_id(sha_of("Дисертація Боснюк Ю.П..pdf")),
+    assert not (bronze.silver / "onua-1").exists()
+    roles = {
+        load_json(path)["file"]: load_json(path)["role"]
+        for path in bronze.documents.glob("d-*/document.json")
+        if load_json(path)["owner"] == "onua-1"
     }
-
-
-def test_classify_catalog_lists_every_bronze_file(bronze: Layers) -> None:
-    run_classify(bronze.root)
-    catalog = pl.read_parquet(bronze.silver / "_catalog.parquet")
-    assert catalog.height == 12
-    formats = dict(catalog.group_by("format").len().iter_rows())
-    assert formats == {"pdf": 9 + 1, "doc": 1, "none": 1}
-    doc = catalog.filter(format="doc").row(0, named=True)
-    assert doc["doc_id"] is None and doc["item"] == "onua-3"
-    shared = catalog.filter(file="Боснюк О.П._автореф..pdf").sort("item")
-    assert shared["is_owner"].to_list() == [False, True]
-    assert shared["owner"].to_list() == ["onua-2", "onua-2"]
+    assert sorted(roles.values()) == ["autoreferat", "dissertation", "review"]
 
 
 def test_classify_second_run_skips_and_refresh_reprocesses(bronze: Layers) -> None:
@@ -253,3 +233,26 @@ def test_title_page_repairs_shifted_cyrillic(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(classify, "pdftotext", lambda *args, **kwargs: [shifted])
     page = classify.title_page(Path("aref.pdf"))
     assert page is not None and page.startswith("Автореферат дисертації")
+
+
+def test_catalog_lists_every_bronze_file_and_marks_the_owner(bronze: Layers) -> None:
+    run_classify(bronze.root)
+    catalog = run_catalog_frame(bronze)
+    assert catalog.height == 12
+    formats = dict(catalog.group_by("format").len().iter_rows())
+    assert formats == {"pdf": 9 + 1, "doc": 1, "none": 1}
+    doc = catalog.filter(format="doc").row(0, named=True)
+    assert doc["doc_id"] is None and doc["item"] == "onua-3"
+    shared = catalog.filter(file="Боснюк О.П._автореф..pdf").sort("item")
+    assert shared["is_owner"].to_list() == [False, True]
+    assert shared["owner"].to_list() == ["onua-2", "onua-2"]
+    assert shared["also_in"].to_list() == [["onua-2"], ["onua-1"]]
+    assert set(catalog.filter(pl.col("doc_id").is_not_null())["status"]) <= {
+        "incomplete",
+        "skipped",
+    }
+
+
+def run_catalog_frame(layers: Layers) -> pl.DataFrame:
+    run_catalog(layers.root)
+    return pl.read_parquet(layers.silver / "_catalog.parquet")

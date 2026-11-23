@@ -217,3 +217,12 @@ def test_flag_candidates_lists_fired_signals() -> None:
     }
     flagged = flag_candidates(catalog_of([row])).row(0, named=True)
     assert flagged["signals"] == ["type_autoreferat", "place_council"]
+
+
+def test_flag_candidates_marks_items_that_state_rights() -> None:
+    rows = [
+        {"type": "Автореферат", "rights": "https://creativecommons.org/licenses/by/4.0/"},
+        {"type": "Автореферат"},
+    ]
+    flagged = flag_candidates(catalog_of(rows))
+    assert flagged["has_rights"].to_list() == [True, False]

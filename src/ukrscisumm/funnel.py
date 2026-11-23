@@ -5,224 +5,277 @@ from typing import Any
 
 import polars as pl
 
-from ukrscisumm.fetch import doc_id_of
-from ukrscisumm.models import Receipt
-from ukrscisumm.pipeline import Layers, item_roles, load_stage, quarantined_at
-from ukrscisumm.storage import load_json, load_json_if_exists, markdown_table, save_json, write_text
+from ukrscisumm.pipeline import Layers
+from ukrscisumm.storage import markdown_table, save_json, write_text
 
 logger = logging.getLogger(__name__)
 
-LAYERS = ("input", "bronze", "roles", "text", "structure", "gate")
+ROLES = ("dissertation", "autoreferat", "review", "other")
+STATUSES = ("ok", "quarantined", "incomplete")
 
 
-def map_doc_ids(layers: Layers, urls: list[str]) -> dict[str, str]:
-    """Find the document id of every URL. A fetched item is found by the URL its receipt was given
-    (a hdl.handle.net link only says which repository it is in once resolved); one not fetched
-    yet gets the id its URL would have.
-
-    Args:
-        layers: Data layers.
-        urls: Item URLs.
-
-    Returns:
-        Document id per URL.
-    """
-    fetched = {}
-    for path in sorted(layers.bronze.glob("*/receipt.json")):
-        receipt = Receipt.model_validate(load_json(path))
-        fetched[receipt.given_url] = fetched[receipt.handle_url] = path.parent.name
-    return {url: fetched.get(url) or doc_id_of(url) for url in urls}
-
-
-def stage_reasons(layers: Layers, stage: str) -> pl.DataFrame:
-    """Read why documents were lost at a step from the outcomes run_step recorded.
-
-    Args:
-        layers: Data layers.
-        stage: Step name.
-
-    Returns:
-        Columns doc_id and {stage} (the reason, null for documents that went on).
-    """
-    outcomes = load_stage(layers, stage)
-    reasons = [None if outcome["status"] == "ok" else outcome["reason"] for outcome in outcomes]
-    return pl.DataFrame(
-        {"doc_id": [outcome["doc_id"] for outcome in outcomes], stage: reasons},
-        schema={"doc_id": pl.String, stage: pl.String},
-    ).with_columns(pl.lit(True).alias(f"{stage}_ran"))
-
-
-def text_reasons(layers: Layers) -> pl.DataFrame:
-    """Read why paired items lost a document at the text step, which runs per document: an item
-    is lost when its dissertation or autoreferat is quarantined, and the step has run for it once
-    both documents have a text.json or a quarantine record.
+def stone_counts(layers: Layers) -> pl.DataFrame:
+    """Count the stone items and prefilter candidates per repository from the prefilter catalog.
 
     Args:
         layers: Data layers.
 
     Returns:
-        Columns doc_id (the item), text (the reasons per role, null for items that went on) and
-        text_ran.
+        Columns repository, stone_items and candidates, empty without a prefilter catalog.
     """
-    rows = []
-    for item, roles in item_roles(layers).items():
-        documents = roles.documents
-        stages = {role: quarantined_at(layers, doc_id) for role, doc_id in documents.items()}
-        reasons = [
-            f"{role}: {load_json(layers.quarantine / f'{documents[role]}.json')['reason']}"
-            for role, stage in stages.items()
-            if stage == "text"
-        ]
-        has_run = all(
-            stage == "text" or (layers.documents / documents[role] / "text.json").exists()
-            for role, stage in stages.items()
+    path = layers.prefilter / "catalog.parquet"
+    schema = {"repository": pl.String, "stone_items": pl.UInt32, "candidates": pl.UInt32}
+    if not path.exists():
+        return pl.DataFrame(schema=schema)
+    return (
+        pl.scan_parquet(path)
+        .group_by("repository")
+        .agg(
+            stone_items=pl.len(),
+            candidates=pl.col("is_candidate").sum().cast(pl.UInt32),
         )
-        rows.append(
+        .collect()
+    )
+
+
+def repository_funnel(catalog: pl.DataFrame, stone: pl.DataFrame) -> pl.DataFrame:
+    """Count items, files and documents per repository: stone items, prefilter candidates, bronze
+    items (fetched, without files), files by kind, documents by role, and the dissertations and
+    autoreferats by status. A shared PDF counts once, in the repository of its owner.
+
+    Args:
+        catalog: The silver catalog, one row per bronze file.
+        stone: Stone and candidate counts per repository.
+
+    Returns:
+        One row per repository with bronze items.
+    """
+    items = catalog.group_by("repository").agg(
+        bronze_items=pl.col("item").n_unique(),
+        items_without_files=(pl.col("format") == "none").sum(),
+        files=(pl.col("format") != "none").sum(),
+        pdfs=(pl.col("format") == "pdf").sum(),
+    )
+    owned = catalog.filter(pl.col("doc_id").is_not_null() & pl.col("is_owner")).unique("doc_id")
+    roles = owned.group_by("repository").agg(
+        documents=pl.len(),
+        **{role: (pl.col("role") == role).sum() for role in ROLES},
+        **{status: (pl.col("status") == status).sum() for status in STATUSES},
+        flagged=(pl.col("flagged").list.len() > 0).sum(),
+    )
+    return (
+        items.join(roles, on="repository", how="left")
+        .join(stone, on="repository", how="left")
+        .fill_null(0)
+        .select(
+            "repository",
+            "stone_items",
+            "candidates",
+            "bronze_items",
+            "items_without_files",
+            "files",
+            "pdfs",
+            "documents",
+            *ROLES,
+            *STATUSES,
+            "flagged",
+        )
+        .sort("repository")
+    )
+
+
+def gold_funnel(layers: Layers, catalog: pl.DataFrame) -> dict[str, Any]:
+    """Count the gold and platinum outcomes from the files gold and platinum wrote: edges, pairs
+    by decision, unmatched documents by reason, and examples by task and split, each also per
+    repository of the dissertation or document.
+
+    Args:
+        layers: Data layers.
+        catalog: The silver catalog, which maps documents to repositories.
+
+    Returns:
+        Empty without gold outputs; else counts of edges, pairs, unmatched reasons and examples,
+        and one row per repository.
+    """
+    if not (layers.gold / "pairs.parquet").exists():
+        return {}
+    repositories = (
+        catalog.filter(pl.col("doc_id").is_not_null() & pl.col("is_owner"))
+        .unique("doc_id")
+        .select("doc_id", "repository")
+    )
+    pairs = pl.read_parquet(layers.gold / "pairs.parquet")
+    unmatched = pl.read_parquet(layers.gold / "unmatched.parquet")
+    pair_rows = (
+        pairs.join(repositories, left_on="dissertation", right_on="doc_id", how="left")
+        .group_by("repository")
+        .agg(
+            accepted_pairs=(pl.col("decision") == "accepted").sum(),
+            review_pairs=(pl.col("decision") == "review").sum(),
+        )
+    )
+    unmatched_rows = (
+        unmatched.join(repositories, on="doc_id", how="left")
+        .group_by("repository")
+        .agg(unmatched=pl.len())
+    )
+    examples_path = layers.platinum / "alignments" / "examples.parquet"
+    examples = pl.read_parquet(examples_path) if examples_path.exists() else None
+    per_repository = pair_rows.join(unmatched_rows, on="repository", how="full", coalesce=True)
+    counts: dict[str, Any] = {
+        "edges": pl.scan_parquet(layers.gold / "edges.parquet").select(pl.len()).collect().item(),
+        "pairs": dict(pairs.group_by("decision").len().iter_rows()),
+        "unmatched": dict(
+            unmatched.group_by("reason").len().sort("len", descending=True).iter_rows()
+        ),
+    }
+    licenses_path = layers.platinum / "licenses.parquet"
+    if licenses_path.exists():
+        licenses = pl.read_parquet(licenses_path).join(repositories, on="doc_id", how="left")
+        counts["licenses"] = [
             {
-                "doc_id": item,
-                "text": "; ".join(reasons) or None,
-                "text_ran": True if has_run else None,
+                "repository": repository,
+                "license_id": license_id,
+                "license_source": source,
+                "documents": n,
             }
+            for repository, license_id, source, n in licenses.group_by(
+                "repository", "license_id", "license_source"
+            )
+            .len()
+            .sort("repository", "license_id")
+            .iter_rows()
+        ]
+    if examples is not None:
+        by_pair = examples.join(pairs.select("pair_id", "dissertation"), on="pair_id").join(
+            repositories, left_on="dissertation", right_on="doc_id", how="left"
         )
-    schema = {"doc_id": pl.String, "text": pl.String, "text_ran": pl.Boolean}
-    return pl.DataFrame(rows, schema=schema)
+        per_repository = per_repository.join(
+            by_pair.group_by("repository").agg(examples=pl.len()),
+            on="repository",
+            how="full",
+            coalesce=True,
+        )
+        counts["examples"] = dict(examples.group_by("task").len().sort("task").iter_rows())
+    return {
+        **counts,
+        "repositories": per_repository.fill_null(0).sort("repository").to_dicts(),
+    }
 
 
-def gate_reasons(layers: Layers) -> pl.DataFrame:
-    """Read why documents failed the gate from silver/_gate.json.
-
-    Args:
-        layers: Data layers.
-
-    Returns:
-        Columns doc_id, gate (the failed checks, null for a pass) and gate_ran.
-    """
-    documents = (load_json_if_exists(layers.silver / "_gate.json") or {}).get("documents", {})
-    return pl.DataFrame(
-        {
-            "doc_id": list(documents),
-            "gate": [None if r["passed"] else ", ".join(r["failed"]) for r in documents.values()],
-        },
-        schema={"doc_id": pl.String, "gate": pl.String},
-    ).with_columns(pl.lit(True).alias("gate_ran"))
-
-
-def build_funnel(root: Path, urls: list[str]) -> dict[str, Any]:
-    """Count how many documents of a handle list survive each layer, from what is on disk.
-
-    Every document is lost at the first layer that rejected it: bronze when not fetched, a step
-    that quarantined it or failed on it, or the gate. A step that has not run since step 1 also
-    loses the document, with that as the reason. The text step runs per document; an item is
-    lost there when one of its two documents is.
+def build_funnel(root: Path) -> dict[str, Any]:
+    """Count items, files and documents per layer from what is on disk: the prefilter catalog and
+    the silver catalog, which accounts for every bronze file.
 
     Args:
         root: Data root.
-        urls: Unique item URLs of the handle list.
 
     Returns:
-        counts per layer, lost documents per layer with their reasons, and those that passed.
+        Totals and one row per repository, the files by format, and the quarantined documents by
+        step and reason.
     """
     layers = Layers(root)
-    ids = map_doc_ids(layers, urls)
-    documents = pl.DataFrame({"url": list(ids), "doc_id": list(ids.values())}).unique(
-        "doc_id", keep="first", maintain_order=True
+    catalog = pl.read_parquet(layers.silver / "_catalog.parquet")
+    per_repository = repository_funnel(catalog, stone_counts(layers))
+    owned = catalog.filter(pl.col("doc_id").is_not_null() & pl.col("is_owner")).unique("doc_id")
+    quarantined = (
+        owned.filter(pl.col("status") == "quarantined")
+        .group_by("quarantine_stage", "quarantine_reason")
+        .len()
+        .sort("len", descending=True)
     )
-    documents = documents.with_columns(
-        pl.Series(
-            "bronze",
-            [
-                None if (layers.bronze / d / "receipt.json").exists() else "not fetched"
-                for d in documents["doc_id"]
-            ],
-            dtype=pl.String,
-        )
-    )
-    for stage, reasons in [
-        ("roles", stage_reasons(layers, "roles")),
-        ("text", text_reasons(layers)),
-        ("structure", stage_reasons(layers, "structure")),
-        ("gate", gate_reasons(layers)),
-    ]:
-        documents = documents.join(reasons, on="doc_id", how="left").with_columns(
-            pl.when(pl.col(f"{stage}_ran").is_null())
-            .then(pl.lit(f"step {stage} not run"))
-            .otherwise(pl.col(stage))
-            .alias(stage)
-        )
-    lost_layers = LAYERS[1:]
-    documents = documents.with_columns(
-        lost_at=pl.coalesce(
-            pl.when(pl.col(layer).is_not_null()).then(pl.lit(layer)) for layer in lost_layers
-        ),
-        reason=pl.coalesce(pl.col(layer) for layer in lost_layers),
-    )
-    lost_counts = dict(documents.group_by("lost_at").len().iter_rows())
-    counts, alive = {"input": documents.height}, documents.height
-    for layer in lost_layers:
-        alive -= lost_counts.get(layer, 0)
-        counts[layer] = alive
-    lost = {
-        layer: documents.filter(pl.col("lost_at") == layer)
-        .select("doc_id", "url", "reason")
-        .to_dicts()
-        for layer in lost_layers
-        if lost_counts.get(layer)
+    formats = catalog.filter(pl.col("format") != "none").group_by("format").len()
+    return {
+        "gold": gold_funnel(layers, catalog),
+        "totals": per_repository.drop("repository").sum().row(0, named=True),
+        "repositories": per_repository.to_dicts(),
+        "formats": dict(formats.sort("len", descending=True).iter_rows()),
+        "quarantined": [
+            {"step": step, "reason": reason, "documents": count}
+            for step, reason, count in quarantined.iter_rows()
+        ],
     }
-    passed = sorted(documents.filter(pl.col("lost_at").is_null())["doc_id"].to_list())
-    return {"counts": counts, "lost": lost, "passed": passed}
 
 
 def funnel_markdown(report: dict[str, Any]) -> str:
     """Render the funnel report as Markdown.
 
     Args:
-        report: Report from build_funnel with the handles file and time.
+        report: Report from build_funnel with the time it was built.
 
     Returns:
         The Markdown report.
     """
-    counts = report["counts"]
-    rows = [
-        [layer, counts[layer], "" if i == 0 else counts[LAYERS[i - 1]] - counts[layer]]
-        for i, layer in enumerate(LAYERS)
-    ]
+    rows = [*report["repositories"], {"repository": "total", **report["totals"]}]
+    header = list(rows[0])
     lines = [
-        f"# Funnel: {report['handles']}",
+        "# Funnel",
         "",
         report["at"],
         "",
-        *markdown_table(["layer", "docs", "lost"], rows),
+        "Stone items and candidates count the whole repository, bronze items only what the data "
+        "root holds.",
+        "",
+        *markdown_table(header, [[row[column] for column in header] for row in rows]),
+        "",
+        "## Files by format",
+        "",
+        *markdown_table(["format", "files"], [[f, n] for f, n in report["formats"].items()]),
+        "",
+        "## Quarantined dissertations and autoreferats",
+        "",
+        *markdown_table(
+            ["step", "reason", "documents"],
+            [[q["step"], q["reason"], q["documents"]] for q in report["quarantined"]],
+        ),
     ]
-    for layer, lost in report["lost"].items():
-        lines += ["", f"## lost at {layer}", *[f"- {x['doc_id']}: {x['reason']}" for x in lost]]
-    lines += ["", "## passed the gate", *[f"- {doc_id}" for doc_id in report["passed"]]]
+    gold = report["gold"]
+    if gold:
+        lines += [
+            "",
+            "## Gold and platinum",
+            "",
+            f"{gold['edges']} edges, pairs {gold['pairs']}, examples {gold.get('examples', {})}.",
+            "",
+            *markdown_table(
+                ["reason", "unmatched documents"], [[k, v] for k, v in gold["unmatched"].items()]
+            ),
+        ]
+        if gold.get("licenses"):
+            lines += [
+                "",
+                "## Licenses of aligned documents",
+                "",
+                *markdown_table(
+                    ["repository", "license", "source", "documents"],
+                    [
+                        [r["repository"], r["license_id"], r["license_source"], r["documents"]]
+                        for r in gold["licenses"]
+                    ],
+                ),
+            ]
+        rows = gold["repositories"]
+        if rows:
+            header = list(rows[0])
+            lines += [
+                "",
+                *markdown_table(header, [[row[column] for column in header] for row in rows]),
+            ]
     return "\n".join(lines) + "\n"
 
 
-def write_funnel(root: Path, handles: Path, urls: list[str]) -> None:
-    """Write silver/_funnel.json and silver/_funnel.md for a handle list and log the funnel.
+def write_funnel(root: Path) -> None:
+    """Write silver/_funnel.json and silver/_funnel.md and log the totals.
 
     Args:
         root: Data root.
-        handles: The handle list file.
-        urls: Unique item URLs of the handle list.
     """
     layers = Layers(root)
-    report: dict[str, Any] = {
-        "handles": str(handles),
-        "at": datetime.datetime.now().isoformat(timespec="seconds"),
-        **build_funnel(root, urls),
-    }
+    funnel = build_funnel(root)
+    report = {"at": datetime.datetime.now().isoformat(timespec="seconds"), **funnel}
     save_json(layers.silver / "_funnel.json", report)
     write_text(layers.silver / "_funnel.md", funnel_markdown(report))
-    counts, width = report["counts"], max(map(len, LAYERS))
-    logger.info("funnel for %s", report["handles"])
-    for i, layer in enumerate(LAYERS):
-        drop = counts[LAYERS[i - 1]] - counts[layer] if i else 0
-        logger.info(
-            "  %s  %4d%s", layer.ljust(width), counts[layer], f"   (-{drop})" if drop else ""
-        )
-    for layer, lost in report["lost"].items():
-        for x in lost:
-            logger.info("  lost at %s  %s: %s", layer.ljust(width), x["doc_id"], x["reason"])
+    width = max(map(len, funnel["totals"]))
+    for name, value in funnel["totals"].items():
+        logger.info("  %s  %d", name.ljust(width), value)
     logger.info("report: %s", layers.silver / "_funnel.md")

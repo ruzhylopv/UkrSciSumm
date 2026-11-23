@@ -1,5 +1,3 @@
-from typing import Any
-
 from pydantic import BaseModel
 
 
@@ -42,6 +40,26 @@ class Receipt(BaseModel):
     files: list[FileReceipt]
 
 
+class LicenseReceipt(BaseModel):
+    """What was fetched about the license of an item and when; written last, so it marks a
+    finished license fetch.
+
+    Attributes:
+        api_base: REST API root of the repository.
+        item_uuid: DSpace uuid of the item.
+        last_modified: lastModified of the item at license time, None when the repository gives
+            none.
+        fetched_at: UTC time of the fetch, ISO 8601.
+        files: Downloaded LICENSE and CC-LICENSE bitstreams, named {bundle}/{name}.
+    """
+
+    api_base: str
+    item_uuid: str
+    last_modified: str | None
+    fetched_at: str
+    files: list[FileReceipt]
+
+
 class FileRole(BaseModel):
     """Role of one bronze file and the signals that decided it.
 
@@ -64,23 +82,6 @@ class FileRole(BaseModel):
     votes: dict[str, str | None]
     conflict: bool
     has_text: bool
-
-
-class DocumentRoles(BaseModel):
-    """Roles of the PDFs an item owns, silver/{item}/roles.json, written for items holding exactly
-    one dissertation and one autoreferat until the item-based steps 3 to 5 are replaced.
-
-    Attributes:
-        doc_id: Bronze item id.
-        counts: Number of files per role.
-        files: Every PDF the item owns, with its role.
-        documents: Document id of the item's dissertation and autoreferat, by role.
-    """
-
-    doc_id: str
-    counts: dict[str, int]
-    files: list[FileRole]
-    documents: dict[str, str]
 
 
 class RoleSignals(BaseModel):
@@ -173,6 +174,111 @@ class MetaField(BaseModel):
     value: int | str | list[str]
     provenance: str
     source: str
+
+
+class MetaConflict(BaseModel):
+    """A metadata field whose sources disagree.
+
+    Attributes:
+        field: Field name.
+        candidates: Every value found, in priority order; the first one was chosen.
+    """
+
+    field: str
+    candidates: list[MetaField]
+
+
+class MatchKeys(BaseModel):
+    """Normalized keys of a document that matching compares; None where the document does not
+    state the value.
+
+    Attributes:
+        author_key: Folded surname and initials, from the title page when it names the author,
+            else from the repository.
+        author_key_repository: The same from dc.contributor.author of the owner item.
+        author_key_pdf: The same from the title page.
+        title_key: Normalized work title, from the title page when found, else from dc.title.
+        title_key_repository: The same from dc.title.
+        title_key_pdf: The same from the title page.
+        supervisor_key: Author key of the scientific supervisor.
+        udc: UDC code as written on the title page.
+        udc_key: Main number of the UDC code.
+    """
+
+    author_key: str | None
+    author_key_repository: str | None
+    author_key_pdf: str | None
+    title_key: str | None
+    title_key_repository: str | None
+    title_key_pdf: str | None
+    supervisor_key: str | None
+    udc: str | None
+    udc_key: str | None
+
+
+class DocumentMeta(BaseModel):
+    """Metadata of one document, silver/documents/{doc_id}/meta.json. Repository fields come from
+    the owner item only, title page fields from the document's own first pages; a field a role
+    cannot state is None.
+
+    Attributes:
+        doc_id: Document id.
+        role: dissertation or autoreferat.
+        owner: Item whose repository metadata the fields carry.
+        title: dc.title without a trailing dot.
+        title_en: English alternative title.
+        author: dc.contributor.author.
+        keywords: dc.subject without research categories.
+        subject_categories: Research subject categories.
+        language: dc.language.iso.
+        institution: dc.publisher.
+        source_url: dc.identifier.uri.
+        collection_path: Community and collection names above the item, from stone.
+        title_pdf: Work title on the title page.
+        supervisor: Scientific supervisor on the title page.
+        udc: UDC code on the title page.
+        author_full: Author's full name on the title page.
+        specialty_code: Specialty code, the title page winning over the citation.
+        specialty_name: Specialty name.
+        degree_level: candidate, doctor or phd.
+        degree_field: Field of science of the degree.
+        council: Specialized council code.
+        defense_date: ISO defense date, autoreferat only.
+        done_at: Where the work was done, autoreferat only.
+        field: Branch of science derived from the specialty code.
+        defense_year: Year chosen by priority among the defense date, defense line, title page,
+            citation and issue date.
+        keys: Match keys.
+        conflicts: Fields whose sources disagree.
+    """
+
+    doc_id: str
+    role: str
+    owner: str
+    title: MetaField | None
+    title_en: MetaField | None
+    author: MetaField | None
+    keywords: MetaField | None
+    subject_categories: MetaField | None
+    language: MetaField | None
+    institution: MetaField | None
+    source_url: MetaField | None
+    collection_path: MetaField | None
+    title_pdf: MetaField | None
+    supervisor: MetaField | None
+    udc: MetaField | None
+    author_full: MetaField | None
+    specialty_code: MetaField | None
+    specialty_name: MetaField | None
+    degree_level: MetaField | None
+    degree_field: MetaField | None
+    council: MetaField | None
+    defense_date: MetaField | None
+    done_at: MetaField | None
+    field: MetaField | None
+    defense_year: MetaField | None
+    keys: MatchKeys
+    conflicts: list[MetaConflict]
 
 
 class Bounds(BaseModel):
@@ -353,7 +459,7 @@ class Autoreferat(BaseModel):
 
 
 class Check(BaseModel):
-    """Outcome of one gate check.
+    """Outcome of one document check.
 
     Attributes:
         ok: Whether the check passed.
@@ -364,20 +470,27 @@ class Check(BaseModel):
     detail: str
 
 
-class GateResult(BaseModel):
-    """Gate outcome of one document.
+class DocumentCheck(BaseModel):
+    """Checks of one dissertation or autoreferat, silver/documents/{doc_id}/check.json. Identity
+    decides whether the file is really a dissertation or an autoreferat and gates entry into
+    gold; quality only flags, because platinum decides per pair.
 
     Attributes:
-        passed: Whether every check passed.
-        failed: Names of the failed checks.
-        checks: Outcome per check.
-        chapter_mismatch: Debug report when chapter summaries do not match the chapters.
+        doc_id: Document id.
+        role: dissertation or autoreferat.
+        is_identity_ok: Whether every identity check passed.
+        identity: Outcome per identity check.
+        quality: Outcome per quality check.
+        flagged: Quality checks that failed and count; a check that is only reported never
+            flags.
     """
 
-    passed: bool
-    failed: list[str]
-    checks: dict[str, Check]
-    chapter_mismatch: dict[str, Any] | None = None
+    doc_id: str
+    role: str
+    is_identity_ok: bool
+    identity: dict[str, Check]
+    quality: dict[str, Check]
+    flagged: list[str]
 
 
 class RepositoryProbe(BaseModel):

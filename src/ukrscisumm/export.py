@@ -1,0 +1,293 @@
+import datetime
+import hashlib
+import logging
+import re
+import subprocess
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+import polars as pl
+
+from ukrscisumm.gold import select_documents
+from ukrscisumm.licenses import FLAGS
+from ukrscisumm.pipeline import Layers, load_diagnostics
+from ukrscisumm.settings import CONFIG_PATH, REPOSITORY_ROOT
+from ukrscisumm.storage import save_json
+
+logger = logging.getLogger(__name__)
+
+TOKEN = re.compile(r"\w+")
+TEXT_COLUMNS = ("source_text", "target_text")
+METADATA_COLUMNS = ("degree_level", "specialty_code", "field", "defense_year")
+LICENSE_COLUMNS = ("dissertation_license_id", "autoreferat_license_id", *FLAGS)
+TASKS = ("chapter_summary", "conclusions", "annotation")
+
+
+def extractive_overlap(source: str, target: str) -> tuple[float | None, float | None]:
+    """Measure how much of a target is copied from its source with the greedy extractive
+    fragments of Grusky et al.: coverage is the share of target tokens inside a fragment, density
+    the mean squared fragment length per target token.
+
+    Args:
+        source: Source text.
+        target: Target text.
+
+    Returns:
+        (coverage, density), None for an empty target.
+    """
+    source_tokens = TOKEN.findall(source.lower())
+    target_tokens = TOKEN.findall(target.lower())
+    if not target_tokens:
+        return None, None
+    positions: dict[str, list[int]] = defaultdict(list)
+    for index, token in enumerate(source_tokens):
+        positions[token].append(index)
+    fragments = []
+    i = 0
+    while i < len(target_tokens):
+        longest = 0
+        for j in positions.get(target_tokens[i], []):
+            length = 0
+            while (
+                i + length < len(target_tokens)
+                and j + length < len(source_tokens)
+                and target_tokens[i + length] == source_tokens[j + length]
+            ):
+                length += 1
+            longest = max(longest, length)
+        fragments.append(longest)
+        i += max(longest, 1)
+    return (
+        sum(fragments) / len(target_tokens),
+        sum(length * length for length in fragments) / len(target_tokens),
+    )
+
+
+def git_revision() -> str:
+    """Read the code revision of the repository, marked when the working tree has changes.
+
+    Returns:
+        The commit hash, with «+dirty» for uncommitted changes, «unknown» outside a repository.
+    """
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=REPOSITORY_ROOT, capture_output=True, text=True
+    )
+    if head.returncode:
+        return "unknown"
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=no"],
+        cwd=REPOSITORY_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    return head.stdout.strip() + ("+dirty" if status.stdout.strip() else "")
+
+
+def file_digest(path: Path) -> str | None:
+    """Hash a file.
+
+    Args:
+        path: File.
+
+    Returns:
+        The first 16 hex digits of its SHA-256, None for a missing file.
+    """
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16] if path.exists() else None
+
+
+def attach_metadata(
+    examples: pl.DataFrame, pairs: pl.DataFrame, documents: pl.DataFrame
+) -> pl.DataFrame:
+    """Add the split and the degree, specialty, field and defense year of the pair to every
+    example, taking the metadata of the dissertation and the defense year of the autoreferat,
+    which states it.
+
+    Args:
+        examples: Aligned examples.
+        pairs: Pairs from gold with their dissertation and autoreferat ids.
+        documents: Documents from select_documents.
+
+    Returns:
+        The examples with the metadata columns.
+    """
+    dissertations = documents.select(
+        "doc_id",
+        "degree_level",
+        "specialty_code",
+        "field",
+        dissertation_year="defense_year",
+    )
+    autoreferats = documents.select("doc_id", autoreferat_year="defense_year")
+    return (
+        examples.join(pairs.select("pair_id", "dissertation", "autoreferat"), on="pair_id")
+        .join(dissertations, left_on="dissertation", right_on="doc_id", how="left")
+        .join(autoreferats, left_on="autoreferat", right_on="doc_id", how="left")
+        .with_columns(defense_year=pl.coalesce("autoreferat_year", "dissertation_year"))
+        .drop("dissertation", "autoreferat", "autoreferat_year", "dissertation_year")
+    )
+
+
+def attach_licenses(
+    examples: pl.DataFrame, pairs: pl.DataFrame, licenses: pl.DataFrame
+) -> pl.DataFrame:
+    """Add the license of both documents of a pair to every example: both license ids and, for
+    each use, the logical AND of the two sides, since an example holds text from both documents.
+    `unknown` allows nothing.
+
+    Args:
+        examples: Aligned examples.
+        pairs: Pairs with their dissertation and autoreferat ids.
+        licenses: platinum/licenses.parquet.
+
+    Returns:
+        example_id, dissertation_license_id, autoreferat_license_id and the five booleans.
+    """
+    sides = []
+    for side in ("dissertation", "autoreferat"):
+        sides.append(
+            licenses.select(
+                pl.col("doc_id").alias(side),
+                pl.col("license_id").alias(f"{side}_license_id"),
+                *(pl.col(flag).alias(f"{side}_{flag}") for flag in FLAGS),
+            )
+        )
+    joined = (
+        examples.join(pairs.select("pair_id", "dissertation", "autoreferat"), on="pair_id")
+        .join(sides[0], on="dissertation", how="left")
+        .join(sides[1], on="autoreferat", how="left")
+    )
+    return joined.select(
+        "example_id",
+        "dissertation_license_id",
+        "autoreferat_license_id",
+        *(
+            (
+                pl.col(f"dissertation_{flag}").fill_null(False)
+                & pl.col(f"autoreferat_{flag}").fill_null(False)
+            ).alias(flag)
+            for flag in FLAGS
+        ),
+    )
+
+
+def add_analytics(examples: pl.DataFrame) -> pl.DataFrame:
+    """Add lengths and extractive overlap, computed from the texts, to the examples.
+
+    Args:
+        examples: Examples with source_text and target_text.
+
+    Returns:
+        The examples with source and target words and characters, extractive coverage and density.
+    """
+    overlaps = [
+        extractive_overlap(row["source_text"], row["target_text"])
+        for row in examples.select(*TEXT_COLUMNS).iter_rows(named=True)
+    ]
+    return examples.with_columns(
+        source_words=pl.col("source_text").str.split(" ").list.len().cast(pl.Int64),
+        target_words=pl.col("target_text").str.split(" ").list.len().cast(pl.Int64),
+        source_chars=pl.col("source_text").str.len_chars().cast(pl.Int64),
+        target_chars=pl.col("target_text").str.len_chars().cast(pl.Int64),
+        extractive_coverage=pl.Series([c for c, _ in overlaps], dtype=pl.Float64),
+        extractive_density=pl.Series([d for _, d in overlaps], dtype=pl.Float64),
+    )
+
+
+def pair_analytics(
+    pairs: pl.DataFrame, examples: pl.DataFrame, alignments: pl.DataFrame
+) -> pl.DataFrame:
+    """Summarize every aligned pair without text: the gold decision, the chapters and the
+    examples per task.
+
+    Args:
+        pairs: Gold pairs with scores.
+        examples: Benchmark examples with split and metadata.
+        alignments: Aligned pair list of platinum.
+
+    Returns:
+        One row per pair.
+    """
+    per_task = (
+        examples.group_by("pair_id", "task").len().pivot(on="task", index="pair_id", values="len")
+    )
+    for task in TASKS:
+        if task not in per_task.columns:
+            per_task = per_task.with_columns(pl.lit(0, dtype=pl.UInt32).alias(task))
+    metadata = examples.group_by("pair_id").agg(
+        pl.col("split").first(),
+        *(pl.col(name).first() for name in METADATA_COLUMNS + LICENSE_COLUMNS),
+    )
+    return (
+        alignments.select("pair_id", "chapters", "summaries", "is_chapters_match", "examples")
+        .join(pairs.select("pair_id", "slug", "score", "margin", "source"), on="pair_id")
+        .join(metadata, on="pair_id")
+        .join(per_task.fill_null(0), on="pair_id")
+        .sort("pair_id")
+    )
+
+
+def run_export(root: Path) -> None:
+    """Platinum step 2: write platinum/benchmark/examples.parquet with the source and target
+    texts, platinum/analytics/examples.parquet and pairs.parquet with the same keys and metrics
+    but no text, which are the only platinum files allowed in Git, and a manifest of the export.
+
+    Args:
+        root: Data root.
+    """
+    layers = Layers(root)
+    documents = select_documents(pl.read_parquet(layers.silver / "_catalog.parquet"))
+    alignments = pl.read_parquet(layers.platinum / "alignments" / "pairs.parquet")
+    pairs = pl.read_parquet(layers.gold / "pairs.parquet")
+    splits = pl.read_parquet(layers.gold / "splits.parquet").select("pair_id", "split")
+    examples = pl.read_parquet(layers.platinum / "alignments" / "examples.parquet")
+    licenses = pl.read_parquet(layers.platinum / "licenses.parquet")
+    benchmark = (
+        attach_metadata(examples, pairs, documents)
+        .join(attach_licenses(examples, pairs, licenses), on="example_id")
+        .join(splits, on="pair_id")
+    )
+    benchmark = add_analytics(benchmark)
+    analytics = benchmark.drop(*TEXT_COLUMNS)
+    (layers.platinum / "benchmark").mkdir(parents=True, exist_ok=True)
+    (layers.platinum / "analytics").mkdir(parents=True, exist_ok=True)
+    benchmark.write_parquet(layers.platinum / "benchmark" / "examples.parquet")
+    analytics.write_parquet(layers.platinum / "analytics" / "examples.parquet")
+    pair_analytics(pairs, benchmark, alignments).write_parquet(
+        layers.platinum / "analytics" / "pairs.parquet"
+    )
+    poppler = sorted(
+        {
+            str(load_diagnostics(layers, doc_id).get("text", {}).get("pdftotext") or "unknown")
+            for doc_id in set(alignments["dissertation"]) | set(alignments["autoreferat"])
+        }
+    )
+    if len(poppler) > 1:
+        logger.warning("documents were extracted with several poppler versions: %s", poppler)
+    counts = (
+        benchmark.group_by("split", "task", "dissertation_license_id", "autoreferat_license_id")
+        .len()
+        .sort("split", "task", "dissertation_license_id", "autoreferat_license_id")
+    )
+    manifest: dict[str, Any] = {
+        "exported_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "code_revision": git_revision(),
+        "config_hash": file_digest(CONFIG_PATH),
+        "catalog_revision": file_digest(layers.silver / "_catalog.parquet"),
+        "pairs_revision": file_digest(layers.gold / "pairs.parquet"),
+        "poppler_versions": poppler,
+        "examples": benchmark.height,
+        "pairs": alignments.height,
+        "counts": [
+            {
+                "split": split,
+                "task": task,
+                "dissertation_license_id": dissertation_license,
+                "autoreferat_license_id": autoreferat_license,
+                "examples": count,
+            }
+            for split, task, dissertation_license, autoreferat_license, count in counts.iter_rows()
+        ],
+    }
+    save_json(layers.platinum / "benchmark" / "manifest.json", manifest)
+    logger.info("export: %d examples from %d pairs", benchmark.height, alignments.height)

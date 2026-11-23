@@ -14,7 +14,16 @@ from ukrscisumm.storage import load_json, markdown_table, save_json, write_text
 logger = logging.getLogger(__name__)
 
 VALUE_SEPARATOR = " | "
-TEXT_COLUMNS = ("type", "titles", "bibliographic", "abstract", "degree", "collection_path")
+TEXT_COLUMNS = (
+    "type",
+    "titles",
+    "bibliographic",
+    "abstract",
+    "degree",
+    "collection_path",
+    "rights",
+)
+RIGHTS_FIELDS = ["dc.rights", "dc.rights.uri", "dc.rights.license"]
 CATALOG_COLUMNS = (
     "repository",
     "api_root",
@@ -128,6 +137,7 @@ def catalog_row(
         "bibliographic": joined(metadata, ["dc.identifier.citation", "dc.description", *relations]),
         "abstract": joined(metadata, ["dc.description.abstract"]),
         "degree": joined(metadata, sorted(field for field in metadata if "degree" in field)),
+        "rights": joined(metadata, RIGHTS_FIELDS),
     }
 
 
@@ -234,6 +244,7 @@ def flag_candidates(catalog: pl.DataFrame) -> pl.DataFrame:
             )
             & ~pl.col("excluded_review")
         ).alias("is_candidate"),
+        (pl.col("rights").str.len_chars() > 0).alias("has_rights"),
     ).drop(
         "own_autoreferat",
         "own_dissertation",
@@ -270,7 +281,11 @@ def summarize_candidates(
     ).fill_null(0)
     per_repository = (
         flagged.group_by("api_root")
-        .agg(pl.len().alias("items"), pl.col("is_candidate").sum().alias("candidates"))
+        .agg(
+            pl.len().alias("items"),
+            pl.col("is_candidate").sum().alias("candidates"),
+            (pl.col("is_candidate") & pl.col("has_rights")).sum().alias("candidates_with_rights"),
+        )
         .join(roles, on="api_root", how="left")
         .fill_null(0)
         .with_columns(
@@ -329,13 +344,23 @@ def write_prefilter_report(flagged: pl.DataFrame, layers: Layers) -> dict[str, A
         f"{report['candidates']} candidates of {report['items']} items.",
         "",
         *markdown_table(
-            ["repository", "expected", "items", "candidates", *roles],
+            ["repository", "expected", "items", "candidates", "with dc.rights", *roles],
             [
-                [row["api_root"], row["expected"], row["items"], row["candidates"]]
+                [
+                    row["api_root"],
+                    row["expected"],
+                    row["items"],
+                    row["candidates"],
+                    row["candidates_with_rights"],
+                ]
                 + [row.get(role, 0) for role in roles]
                 for row in per_repository
             ],
         ),
+        "",
+        "With dc.rights: candidates whose item metadata states `dc.rights`, `dc.rights.uri` or "
+        "`dc.rights.license`, a lower bound on stated licenses since bundle and bitstream licenses "
+        "are fetched later.",
         "",
         "Signals: candidates each one fired on, and on how many it was the only one. "
         "Exclusions: items with a signal they dropped.",
@@ -373,7 +398,7 @@ def run_prefilter(root: Path) -> pl.DataFrame:
     layers = Layers(root)
     flagged = flag_candidates(load_stone(layers))
     layers.prefilter.mkdir(parents=True, exist_ok=True)
-    flagged.drop("titles", "bibliographic", "abstract", "degree").write_parquet(
+    flagged.drop("titles", "bibliographic", "abstract", "degree", "rights").write_parquet(
         layers.prefilter / "catalog.parquet"
     )
     report = write_prefilter_report(flagged, layers)

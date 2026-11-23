@@ -8,9 +8,9 @@ from typing import Any
 
 from lingua import IsoCode639_1, LanguageDetector, LanguageDetectorBuilder
 
-from ukrscisumm.glyphs import fix_glyphs, is_broken
+from ukrscisumm.glyphs import fix_glyphs, fix_latin_i, is_broken
 from ukrscisumm.models import DocumentRecord, DocumentText
-from ukrscisumm.pdf import pdftotext
+from ukrscisumm.pdf import pdftotext, pdftotext_version
 from ukrscisumm.pipeline import DocumentRejected, Layers, run_step, silver_docs, update_diagnostics
 from ukrscisumm.settings import load_settings
 from ukrscisumm.storage import load_json, save_json, write_pages
@@ -190,7 +190,7 @@ def extract_text(path: Path) -> tuple[list[str], list[str], list[list[int]], dic
     min_page_chars = load_settings().texts.min_page_chars
     raw = pdftotext(path)
     glyph_fixed_pages = [n for n, page in enumerate(raw, 1) if is_broken(page)]
-    fixed = [fix_glyphs(page) if is_broken(page) else page for page in raw]
+    fixed = [fix_latin_i(fix_glyphs(page) if is_broken(page) else page) for page in raw]
     clean, paragraphs, removed = clean_pages(fixed)
     chars = [len("".join(page.split())) for page in raw]
     median = statistics.median(chars) if chars else 0
@@ -328,7 +328,7 @@ def extract_document(layers: Layers, doc_id: str) -> str:
     write_pages(folder / "raw.jsonl", raw)
     fields = [{"paragraphs": starts, **label} for starts, label in zip(paragraphs, labels)]
     write_pages(folder / "clean.jsonl", clean, fields)
-    update_diagnostics(layers, doc_id, "text", diagnostics)
+    update_diagnostics(layers, doc_id, "text", {**diagnostics, "pdftotext": pdftotext_version()})
     save_json(folder / "text.json", language)
     shares = " ".join(f"{code}={share}" for code, share in language.language_shares.items())
     glyphs = diagnostics["glyph_fixed_pages"]

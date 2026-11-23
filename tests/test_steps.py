@@ -60,29 +60,27 @@ def test_is_debris_keeps_prose_tails() -> None:
 
 
 def test_run_step_records_and_quarantines(layers: Layers) -> None:
-    for doc_id in ("ok", "rejected", "broken", "review"):
-        save_json(layers.silver / doc_id / "roles.json", {})
+    ids = ["d-ok", "d-rejected", "d-broken", "d-review"]
 
     def process(doc_id: str) -> str:
-        if doc_id == "rejected":
+        if doc_id == "d-rejected":
             raise DocumentRejected("too short", {"pages": 1})
-        if doc_id == "broken":
+        if doc_id == "d-broken":
             raise ValueError("parser failed")
-        if doc_id == "review":
+        if doc_id == "d-review":
             raise DocumentSkipped("review")
         return "fine"
 
-    run_step(layers, "text", ["ok", "rejected", "broken", "review"], process)
+    run_step(layers, "text", ids, process)
     statuses = {outcome["doc_id"]: outcome["status"] for outcome in load_stage(layers, "text")}
     assert statuses == {
-        "ok": "ok",
-        "rejected": "quarantined",
-        "broken": "error",
-        "review": "skipped",
+        "d-ok": "ok",
+        "d-rejected": "quarantined",
+        "d-broken": "error",
+        "d-review": "skipped",
     }
-    assert load_json(layers.quarantine / "rejected.json")["reason"] == "too short"
-    assert not (layers.silver / "rejected").exists()
-    diagnostics = load_json(layers.silver / "broken" / "diagnostics.json")
+    assert load_json(layers.quarantine / "d-rejected.json")["reason"] == "too short"
+    diagnostics = load_json(layers.documents / "d-broken" / "diagnostics.json")
     assert "parser failed" in diagnostics["text"]["error"]
 
 
@@ -128,3 +126,16 @@ def test_silver_docs_lists_unquarantined_dissertations_and_autoreferats(
         if record.role in ("dissertation", "autoreferat") and doc_id != autoreferat
     )
     assert silver_docs(layers) == expected
+
+
+def test_silver_docs_lists_documents_a_later_step_quarantined_for_the_earlier_steps(
+    layers: Layers, silver_corpus: dict[str, DocumentRecord]
+) -> None:
+    dissertation = next(d for d, r in silver_corpus.items() if r.role == "dissertation")
+    save_json(layers.quarantine / f"{dissertation}.json", {"stage": "check", "reason": "x"})
+    assert dissertation not in silver_docs(layers)
+    assert dissertation in silver_docs(layers, "text")
+    assert dissertation in silver_docs(layers, "check")
+    save_json(layers.quarantine / f"{dissertation}.json", {"stage": "text", "reason": "x"})
+    assert dissertation in silver_docs(layers, "text")
+    assert dissertation not in silver_docs(layers, "meta")

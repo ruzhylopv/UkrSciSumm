@@ -125,8 +125,8 @@ class StructureSettings(BaseModel):
     max_preamble: float
 
 
-class GateSettings(BaseModel):
-    """Thresholds of step 5, the gate before gold.
+class CheckSettings(BaseModel):
+    """Thresholds of step 5, the per-role checks before gold.
 
     Attributes:
         min_chapters: Fewest chapters a dissertation must have.
@@ -134,7 +134,49 @@ class GateSettings(BaseModel):
     """
 
     min_chapters: int
+    front_pages: int
     max_candidates: int
+
+
+class PairingSettings(BaseModel):
+    """Options of gold, which pairs autoreferats with dissertations.
+
+    Attributes:
+        year_window: Blocking admits a pair whose defense years differ by at most this much; a
+            missing year passes.
+        accept_score: An assigned edge scoring below this is not accepted automatically.
+        review_score: An assigned edge scoring below this is not a pair at all; between it and
+            accept_score the edge goes to the review queue.
+        ambiguity_margin: An assigned edge whose score exceeds the best competing edge of either
+            endpoint by less than this goes to review.
+        near_duplicate: Conclusions containment from which two documents of one role are
+            versions of the same text.
+        weights: Weight of each scored feature: title, author, supervisor, udc, chapter_titles,
+            conclusions.
+        split_seed: Seed of the hash that assigns authors to splits.
+        train_share: Share of authors in train.
+        validation_share: Share of authors in validation; the rest is test.
+    """
+
+    year_window: int
+    accept_score: float
+    review_score: float
+    ambiguity_margin: float
+    near_duplicate: float
+    weights: dict[str, float]
+    split_seed: int
+    train_share: float
+    validation_share: float
+
+
+class PlatinumSettings(BaseModel):
+    """Options of platinum, which aligns the paired documents.
+
+    Attributes:
+        min_alignment_similarity: Lexical similarity below which an aligned example is flagged.
+    """
+
+    min_alignment_similarity: float
 
 
 class PipelineSettings(BaseModel):
@@ -148,7 +190,9 @@ class PipelineSettings(BaseModel):
         texts: Thresholds of step 2.
         meta: Options of step 3.
         structure: Thresholds of step 4.
-        gate: Thresholds of step 5.
+        check: Thresholds of step 5.
+        pairing: Options of gold.
+        platinum: Options of platinum.
     """
 
     fetch: FetchSettings
@@ -158,7 +202,9 @@ class PipelineSettings(BaseModel):
     texts: TextsSettings
     meta: MetaSettings
     structure: StructureSettings
-    gate: GateSettings
+    check: CheckSettings
+    pairing: PairingSettings
+    platinum: PlatinumSettings
 
 
 @cache

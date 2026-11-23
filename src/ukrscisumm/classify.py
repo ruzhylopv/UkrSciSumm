@@ -1,22 +1,19 @@
 import logging
 import re
-import shutil
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 import polars as pl
 
 from ukrscisumm.fetch import safe_name
-from ukrscisumm.glyphs import fix_glyphs, is_broken
-from ukrscisumm.models import DocumentRecord, DocumentRoles, FileRole, Receipt, RoleSignals
+from ukrscisumm.glyphs import fix_glyphs, fix_latin_i, is_broken
+from ukrscisumm.models import DocumentRecord, FileRole, Receipt, RoleSignals
 from ukrscisumm.pdf import page_count, pdftotext
 from ukrscisumm.pipeline import (
-    DOCUMENT_PREFIX,
     TEXT_ROLES,
     DocumentSkipped,
     Layers,
@@ -166,7 +163,7 @@ def title_page(path: Path) -> str | None:
     """
     settings = load_settings().roles
     for page in pdftotext(path, is_layout=False, first_page=1, last_page=settings.title_pages):
-        text = unspace(squash(fix_glyphs(page) if is_broken(page) else page))
+        text = unspace(squash(fix_latin_i(fix_glyphs(page) if is_broken(page) else page)))
         if len(text) >= settings.min_title_chars:
             return text
     return None
@@ -614,146 +611,31 @@ def settle_owners(
     return changed
 
 
-def write_item_roles(
-    layers: Layers, items: list[BronzeItem], records: dict[str, DocumentRecord]
-) -> None:
-    """Rebuild the item-based silver read by steps 3 to 5 until they work per document: every
-    item folder and item quarantine file goes, and items owning exactly one dissertation and one
-    autoreferat get silver/{item}/roles.json with their document ids. Every item's role counts
-    are logged and recorded in
-    silver/_stages/roles.json for the funnel; no item is quarantined for lack of a partner.
+def log_item_roles(items: list[BronzeItem], records: dict[str, DocumentRecord]) -> None:
+    """Log the number of PDFs per role of every item, for debugging; no item is quarantined for
+    lack of a partner.
 
     Args:
-        layers: Data layers.
         items: Fetched bronze items.
         records: Record per document id.
     """
-    layers.silver.mkdir(parents=True, exist_ok=True)
-    for path in layers.silver.iterdir():
-        if path.is_dir() and not path.name.startswith("_") and path != layers.documents:
-            shutil.rmtree(path)
-    for path in layers.quarantine.glob("*.json"):
-        if not path.name.startswith(DOCUMENT_PREFIX):
-            path.unlink()
-    owned: dict[str, list[DocumentRecord]] = defaultdict(list)
+    owned: dict[str, Counter[str]] = defaultdict(Counter)
     for record in records.values():
-        owned[record.owner].append(record)
-    outcomes = []
+        owned[record.owner][record.role] += 1
     for item in items:
-        files = [
-            FileRole(
-                file=record.file,
-                pages=record.pages,
-                error=record.error,
-                role=record.role,
-                decided_by=record.decided_by,
-                votes=record.votes,
-                conflict=record.conflict,
-                has_text=record.title_page is not None,
-            )
-            for record in sorted(owned[item.item], key=lambda record: record.file)
-        ]
-        counts = {role: sum(file.role == role for file in files) for role in ROLES}
-        summary = ", ".join(f"{role}={n}" for role, n in counts.items() if n) or "no owned PDF"
-        logger.info("%s: [%s]", item.item, summary)
-        if counts["dissertation"] == 1 and counts["autoreferat"] == 1:
-            documents = {
-                record.role: record.doc_id
-                for record in owned[item.item]
-                if record.role in TEXT_ROLES
-            }
-            roles = DocumentRoles(doc_id=item.item, counts=counts, files=files, documents=documents)
-            save_json(layers.silver / item.item / "roles.json", roles)
-            outcomes.append({"doc_id": item.item, "status": "ok", "reason": None})
-        else:
-            outcomes.append({"doc_id": item.item, "status": "skipped", "reason": summary})
-    save_json(layers.stages / "roles.json", outcomes)
+        counts = owned[item.item]
+        summary = ", ".join(f"{role}={counts[role]}" for role in ROLES if counts[role])
+        logger.info("%s: [%s]", item.item, summary or "no owned PDF")
+    holds_both = sum(counts["dissertation"] and counts["autoreferat"] for counts in owned.values())
     logger.info(
-        "roles: %d of %d items hold one pair",
-        Counter(o["status"] for o in outcomes)["ok"],
-        len(items),
+        "classify: %d of %d items hold a dissertation and an autoreferat", holds_both, len(items)
     )
-
-
-def write_file_catalog(
-    layers: Layers, items: list[BronzeItem], records: dict[str, DocumentRecord]
-) -> pl.DataFrame:
-    """Write silver/_catalog.parquet, one row per bronze file, so every file is accounted for: a
-    PDF with its document, a .doc or a video with its format only, and an item without files
-    as one row of format none.
-
-    Args:
-        layers: Data layers.
-        items: Fetched bronze items.
-        records: Record per document id.
-
-    Returns:
-        The catalog.
-    """
-    rows = []
-    for item in items:
-        receipt = item.receipt
-        base = {
-            "item": item.item,
-            "repository": urlparse(receipt.api_base).netloc,
-            "api_base": receipt.api_base,
-            "item_uuid": receipt.item_uuid,
-            "role_guess": item.role_guess,
-        }
-        if not receipt.files:
-            rows.append({**base, "format": "none"})
-        for file in receipt.files:
-            row: dict[str, Any] = {
-                **base,
-                "file": file.name,
-                "format": Path(file.name).suffix.lower().lstrip(".") or "unknown",
-                "bytes": file.bytes,
-                "sha256": file.sha256,
-            }
-            record = records.get(document_id(file.sha256)) if is_pdf(file.name) else None
-            if record:
-                row |= {
-                    "doc_id": record.doc_id,
-                    "owner": record.owner,
-                    "is_owner": record.owner == item.item,
-                    "also_in": [
-                        other for other in (record.owner, *record.also_in) if other != item.item
-                    ],
-                    "role": record.role,
-                    "decided_by": record.decided_by,
-                    "conflict": record.conflict,
-                    "pages": record.pages,
-                }
-            rows.append(row)
-    schema = {
-        "item": pl.String,
-        "repository": pl.String,
-        "api_base": pl.String,
-        "item_uuid": pl.String,
-        "role_guess": pl.String,
-        "file": pl.String,
-        "format": pl.String,
-        "bytes": pl.Int64,
-        "sha256": pl.String,
-        "doc_id": pl.String,
-        "owner": pl.String,
-        "is_owner": pl.Boolean,
-        "also_in": pl.List(pl.String),
-        "role": pl.String,
-        "decided_by": pl.String,
-        "conflict": pl.Boolean,
-        "pages": pl.Int64,
-    }
-    catalog = pl.DataFrame([{key: row.get(key) for key in schema} for row in rows], schema=schema)
-    layers.silver.mkdir(parents=True, exist_ok=True)
-    catalog.write_parquet(layers.silver / "_catalog.parquet")
-    return catalog
 
 
 def run_classify(root: Path, should_refresh: bool = False) -> None:
     """Silver step 1: group every bronze PDF into documents by SHA-256, choose each document's
-    owner, classify it and write silver/documents/{doc_id}/document.json, then the file catalog
-    and the item-based roles.json. Documents already classified are skipped unless
+    owner, classify it and write silver/documents/{doc_id}/document.json. Documents already
+    classified are skipped unless
     should_refresh is set; silver/ and quarantine/ are not wiped.
 
     Args:
@@ -791,5 +673,4 @@ def run_classify(root: Path, should_refresh: bool = False) -> None:
                     "reason": None if is_text else role,
                 }
         save_json(layers.stages / "classify.json", outcomes)
-    write_file_catalog(layers, items, records)
-    write_item_roles(layers, items, records)
+    log_item_roles(items, records)

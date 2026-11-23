@@ -1,5 +1,4 @@
 import logging
-import shutil
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -8,13 +7,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ukrscisumm.models import DocumentRoles
 from ukrscisumm.storage import load_json, load_json_if_exists, save_json
 
 logger = logging.getLogger(__name__)
 
 DOCUMENT_PREFIX = "d-"
 TEXT_ROLES = ("dissertation", "autoreferat")
+STEPS = ("classify", "text", "meta", "structure", "check")
 WORKER: dict[str, Callable[[str], str]] = {}
 
 
@@ -34,7 +33,8 @@ class Layers:
     """Folders of the data layers under one root.
 
     Attributes:
-        root: Data root holding stone/, bronze/, silver/, gold/, platinum/ and quarantine/.
+        root: Data root holding stone/, bronze/, silver/, gold/, platinum/, licenses/ and
+            quarantine/.
     """
 
     root: Path
@@ -73,6 +73,11 @@ class Layers:
     def platinum(self) -> Path:
         """Aligned examples of the benchmark and analytics without source text."""
         return self.root / "platinum"
+
+    @property
+    def licenses(self) -> Path:
+        """Raw license bundles and bitstreams of the items behind aligned pairs."""
+        return self.root / "licenses"
 
     @property
     def quarantine(self) -> Path:
@@ -131,28 +136,12 @@ def document_id(sha256: str) -> str:
     return f"{DOCUMENT_PREFIX}{sha256[:12]}"
 
 
-def silver_folder(layers: Layers, doc_id: str) -> Path:
-    """Find the silver folder of a document id or, until the item-based steps are replaced, of an
-    item id.
-
-    Args:
-        layers: Data layers.
-        doc_id: Document id (d-…) or bronze item id.
-
-    Returns:
-        silver/documents/{doc_id} for a document, silver/{doc_id} for an item.
-    """
-    if doc_id.startswith(DOCUMENT_PREFIX):
-        return layers.documents / doc_id
-    return layers.silver / doc_id
-
-
 def quarantined_at(layers: Layers, doc_id: str) -> str | None:
     """Find the step that quarantined a document.
 
     Args:
         layers: Data layers.
-        doc_id: Document or item id.
+        doc_id: Document id.
 
     Returns:
         The step name, None for a document that is not quarantined.
@@ -162,12 +151,14 @@ def quarantined_at(layers: Layers, doc_id: str) -> str | None:
 
 
 def silver_docs(layers: Layers, stage: str | None = None) -> list[str]:
-    """List the dissertations and autoreferats in silver that are not quarantined; reviews and
-    other files have a document.json too but go no further.
+    """List the dissertations and autoreferats in silver that a step works on; reviews and other
+    files have a document.json too but go no further. A document quarantined by a later step
+    passed this one, so a step still lists it and a fix that makes it pass can release it.
 
     Args:
         layers: Data layers.
-        stage: Also list the documents this step quarantined, so it can revisit them.
+        stage: The step asking. Documents it quarantined, and documents a later step
+            quarantined, are listed too; without a step only documents that are not quarantined.
 
     Returns:
         Sorted document ids.
@@ -176,63 +167,41 @@ def silver_docs(layers: Layers, stage: str | None = None) -> list[str]:
         path.parent.name
         for path in layers.documents.glob(f"{DOCUMENT_PREFIX}*/document.json")
         if load_json(path)["role"] in TEXT_ROLES
-        and quarantined_at(layers, path.parent.name) in (None, stage)
+        and is_open_to(quarantined_at(layers, path.parent.name), stage)
     )
 
 
-def item_roles(layers: Layers) -> dict[str, DocumentRoles]:
-    """Read silver/{item}/roles.json of every item holding exactly one dissertation and one
-    autoreferat.
+def is_open_to(quarantined: str | None, stage: str | None) -> bool:
+    """Decide whether a step works on a document given the step that quarantined it.
 
     Args:
-        layers: Data layers.
+        quarantined: The step that quarantined the document, None if it is not quarantined.
+        stage: The step asking, None for none.
 
     Returns:
-        Roles per item id, sorted by item id.
+        Whether the document is not quarantined or was quarantined by this or a later step.
     """
-    return {
-        path.parent.name: DocumentRoles.model_validate(load_json(path))
-        for path in sorted(layers.silver.glob("*/roles.json"))
-        if not path.parent.name.startswith("_")
-    }
+    if quarantined is None:
+        return True
+    return stage is not None and STEPS.index(quarantined) >= STEPS.index(stage)
 
 
-def paired_items(layers: Layers) -> list[str]:
-    """List the bronze items holding exactly one dissertation and one autoreferat whose text both
-    have and neither is quarantined; the item-based steps 3 to 5 run on them until they are
-    replaced by per-document steps.
+def extracted_docs(layers: Layers, stage: str) -> list[str]:
+    """List the dissertations and autoreferats whose text has been extracted, the documents the
+    steps after the text step work on.
 
     Args:
         layers: Data layers.
+        stage: The step asking, see silver_docs.
 
     Returns:
-        Sorted item ids.
+        Sorted document ids.
     """
     return [
-        item
-        for item, roles in item_roles(layers).items()
-        if all(
-            (layers.documents / doc_id / "text.json").exists()
-            and quarantined_at(layers, doc_id) is None
-            for doc_id in roles.documents.values()
-        )
+        doc_id
+        for doc_id in silver_docs(layers, stage)
+        if (layers.documents / doc_id / "text.json").exists()
     ]
-
-
-def item_clean_texts(layers: Layers, item: str) -> dict[str, Path]:
-    """Find the clean text of an item's dissertation and autoreferat for the item-based steps.
-
-    Args:
-        layers: Data layers.
-        item: Bronze item id with silver/{item}/roles.json.
-
-    Returns:
-        Path of clean.jsonl in the document folder, by role.
-    """
-    roles = DocumentRoles.model_validate(load_json(layers.silver / item / "roles.json"))
-    return {
-        role: layers.documents / doc_id / "clean.jsonl" for role, doc_id in roles.documents.items()
-    }
 
 
 def update_diagnostics(layers: Layers, doc_id: str, key: str, value: Any) -> None:
@@ -240,11 +209,11 @@ def update_diagnostics(layers: Layers, doc_id: str, key: str, value: Any) -> Non
 
     Args:
         layers: Data layers.
-        doc_id: Document or item id.
+        doc_id: Document id.
         key: The step's key.
         value: What the step found.
     """
-    path = silver_folder(layers, doc_id) / "diagnostics.json"
+    path = layers.documents / doc_id / "diagnostics.json"
     diagnostics = load_json_if_exists(path) or {}
     diagnostics[key] = value
     save_json(path, diagnostics)
@@ -255,31 +224,29 @@ def load_diagnostics(layers: Layers, doc_id: str) -> dict[str, Any]:
 
     Args:
         layers: Data layers.
-        doc_id: Document or item id.
+        doc_id: Document id.
 
     Returns:
         Diagnostics per step key, empty if there are none yet.
     """
-    return load_json_if_exists(silver_folder(layers, doc_id) / "diagnostics.json") or {}
+    return load_json_if_exists(layers.documents / doc_id / "diagnostics.json") or {}
 
 
 def quarantine(
     layers: Layers, doc_id: str, stage: str, reason: str, details: dict[str, Any]
 ) -> None:
-    """Write quarantine/{doc_id}.json. An item leaves silver; a document keeps its folder, whose
-    document.json records what the file is, and silver_docs no longer lists it.
+    """Write quarantine/{doc_id}.json. The document keeps its silver folder, whose document.json
+    records what the file is, and silver_docs no longer lists it.
 
     Args:
         layers: Data layers.
-        doc_id: Document or item id.
+        doc_id: Document id.
         stage: Step that rejected the document.
         reason: Why the document cannot be used.
         details: What the step found.
     """
     record = {**details, "doc_id": doc_id, "stage": stage, "reason": reason}
     save_json(layers.quarantine / f"{doc_id}.json", record)
-    if not doc_id.startswith(DOCUMENT_PREFIX):
-        shutil.rmtree(layers.silver / doc_id, ignore_errors=True)
 
 
 def start_worker(process: Callable[[str], str]) -> None:

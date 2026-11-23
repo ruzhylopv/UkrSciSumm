@@ -1,0 +1,196 @@
+import polars as pl
+
+from ukrscisumm.document import Document
+from ukrscisumm.export import extractive_overlap, run_export
+from ukrscisumm.licenses import run_licenses
+from ukrscisumm.matching import run_gold
+from ukrscisumm.models import Autoreferat, Dissertation
+from ukrscisumm.pipeline import Layers
+from ukrscisumm.platinum import (
+    align_pair,
+    candidate_examples,
+    debris_counts,
+    measure_example,
+    read_view,
+    run_align,
+    serialize_span,
+)
+from ukrscisumm.storage import load_json, read_pages, write_pages
+from ukrscisumm.structure import recover_structure
+from ukrscisumm.text import build_vocabulary, reflow_lines
+
+
+def test_reflow_joins_a_split_word_that_occurs_unbroken_and_keeps_a_compound_hyphen() -> None:
+    vocabulary = build_vocabulary(["Одне дослідження і нормативно-правових не", "дослідження є"])
+    lines = [
+        ("Методи дослі-", True),
+        ("дження показали, що нормативно-", False),
+        ("правових актів багато.", False),
+        ("Другий абзац продовжується", True),
+        ("тут.", False),
+    ]
+    assert reflow_lines(lines, vocabulary) == (
+        "Методи дослідження показали, що нормативно-правових актів багато.\n\n"
+        "Другий абзац продовжується тут."
+    )
+
+
+def test_vocabulary_leaves_out_the_fragments_of_a_split_word() -> None:
+    vocabulary = build_vocabulary(["Методи дослі-", "дження показали результат"])
+    assert "дослі" not in vocabulary and "дження" not in vocabulary
+    assert "показали" in vocabulary
+
+
+def test_a_blank_line_is_a_paragraph_break() -> None:
+    assert reflow_lines([("Перший.", True), ("", False), ("Другий.", False)], set()) == (
+        "Перший.\n\nДругий."
+    )
+
+
+def parsed(layers: Layers, silver_document: dict[str, str]) -> tuple[Dissertation, Autoreferat]:
+    for doc_id in silver_document.values():
+        recover_structure(layers, doc_id)
+    dissertation = Dissertation.model_validate(
+        load_json(layers.documents / silver_document["dissertation"] / "structure.json")
+    )
+    autoreferat = Autoreferat.model_validate(
+        load_json(layers.documents / silver_document["autoreferat"] / "structure.json")
+    )
+    return dissertation, autoreferat
+
+
+def test_serialized_span_maps_back_to_the_clean_offsets(
+    layers: Layers, silver_document: dict[str, str]
+) -> None:
+    dissertation, _ = parsed(layers, silver_document)
+    view = read_view(layers, silver_document["dissertation"])
+    body = dissertation.chapters[1].body
+    assert body is not None
+    assert view.document.text[body.start : body.end] == body.text
+    assert serialize_span(view, body.start, body.end) == "2.1. Методи\n\nТекст про методи."
+
+
+def test_the_synthetic_pair_aligns_both_chapters_and_the_conclusions(
+    layers: Layers, silver_document: dict[str, str]
+) -> None:
+    parsed(layers, silver_document)
+    pair = {
+        "pair_id": "p-1",
+        "dissertation": silver_document["dissertation"],
+        "autoreferat": silver_document["autoreferat"],
+    }
+    examples, record, dropped = align_pair(layers, pair)
+    chapters = [e for e in examples if e["task"] == "chapter_summary"]
+    assert [(e["chapter"], e["method"]) for e in chapters] == [(1, "marker"), (2, "marker")]
+    assert chapters[0]["target_text"] == "У першому розділі розглянуто літературу."
+    assert "Текст першого підрозділу." in chapters[0]["source_text"]
+    assert "Перший розділ показав." in chapters[0]["source_text"]
+    conclusions = [e for e in examples if e["task"] == "conclusions"]
+    assert [e["point"] for e in conclusions] == [None, 1, 2]
+    assert any(e["task"] == "annotation" for e in examples)
+    assert record["is_chapters_match"] and not dropped
+    assert len({e["example_id"] for e in examples}) == len(examples)
+
+
+def test_a_summary_without_a_marker_is_recovered_by_the_chapter_title(
+    layers: Layers, silver_document: dict[str, str]
+) -> None:
+    pages = [
+        "ЗАГАЛЬНА ХАРАКТЕРИСТИКА РОБОТИ\nДисертація складається зі вступу, двох розділів.",
+        "ОСНОВНИЙ ЗМІСТ РОБОТИ\nУ вступі обґрунтовано актуальність.\n"
+        "Огляд літератури містить історію питання.\n"
+        "Результати дослідження наведені нижче.",
+        "ВИСНОВКИ\n1. Перший.\n2. Другий.",
+        "СПИСОК ОПУБЛІКОВАНИХ ПРАЦЬ\n1. Стаття.",
+    ]
+    path = layers.documents / silver_document["autoreferat"] / "clean.jsonl"
+    write_pages(path, pages)
+    dissertation, autoreferat = parsed(layers, silver_document)
+    assert autoreferat.chapter_summaries == {}
+    examples = candidate_examples(dissertation, autoreferat, Document(path))
+    summaries = [e for e in examples if e["task"] == "chapter_summary"]
+    assert [(e["chapter"], e["method"]) for e in summaries] == [(1, "title"), (2, "title")]
+    view = read_view(layers, silver_document["autoreferat"])
+    first = summaries[0]["target"]
+    assert serialize_span(view, *first) == "Огляд літератури містить історію питання."
+
+
+def test_only_the_ukrainian_annotation_becomes_a_target(
+    layers: Layers, silver_document: dict[str, str]
+) -> None:
+    russian = "Данная диссертация посвящена исследованию правовых основ регулирования " * 6
+    pages = [
+        *load_pages(layers, silver_document["autoreferat"])[:-1],
+        f"АНОТАЦІЯ\n{russian}\nABSTRACT\nAbstract text.",
+    ]
+    write_pages(layers.documents / silver_document["autoreferat"] / "clean.jsonl", pages)
+    parsed(layers, silver_document)
+    pair = {
+        "pair_id": "p-1",
+        "dissertation": silver_document["dissertation"],
+        "autoreferat": silver_document["autoreferat"],
+    }
+    examples, _, dropped = align_pair(layers, pair)
+    assert not any(e["task"] == "annotation" for e in examples)
+    assert dropped == {"not_ukrainian_annotation": 1}
+
+
+def load_pages(layers: Layers, doc_id: str) -> list[str]:
+    return [page["text"] for page in read_pages(layers.documents / doc_id / "clean.jsonl")]
+
+
+def test_a_bibliographic_footnote_at_the_bottom_of_a_page_is_counted(layers: Layers) -> None:
+    body = [f"Рядок основного тексту номер {n} сторінки." for n in range(12)]
+    page = "\n".join([*body, "12 Іваненко І. І. Назва праці. Київ, 2018. С. 45."])
+    write_pages(layers.documents / "d-footnote" / "clean.jsonl", [page])
+    view = read_view(layers, "d-footnote")
+    assert debris_counts(view, 0, len(page)) == (1, 0)
+    assert debris_counts(view, 0, len(body[0])) == (0, 0)
+
+
+def test_measure_example_counts_words_and_numbers_found_in_the_source() -> None:
+    measures = measure_example(
+        "Метод дав результат 12,5 відсотків у 2018 році.", "Результат метод 12,5 відсотків 99"
+    )
+    assert measures["lexical_similarity"] == 1.0
+    assert measures["number_support"] == 0.5
+    assert measure_example("Текст.", "")["lexical_similarity"] is None
+
+
+def test_extractive_overlap_of_a_copied_and_a_new_target() -> None:
+    source = "метод дав добрий результат у першому розділі"
+    assert extractive_overlap(source, "метод дав добрий результат") == (1.0, 4.0)
+    assert extractive_overlap(source, "зовсім інший текст") == (0.0, 0.0)
+    assert extractive_overlap(source, "") == (None, None)
+
+
+def test_the_export_has_text_only_in_the_benchmark_and_splits_match_gold(
+    layers: Layers, gold_catalog: pl.DataFrame
+) -> None:
+    layers.silver.mkdir(parents=True, exist_ok=True)
+    gold_catalog.write_parquet(layers.silver / "_catalog.parquet")
+    run_gold(layers.root)
+    run_align(layers.root)
+    run_licenses(layers.root, should_fetch=False)
+    run_export(layers.root)
+    benchmark = pl.read_parquet(layers.platinum / "benchmark" / "examples.parquet")
+    analytics = pl.read_parquet(layers.platinum / "analytics" / "examples.parquet")
+    pairs = pl.read_parquet(layers.platinum / "analytics" / "pairs.parquet")
+    assert {"source_text", "target_text"} <= set(benchmark.columns)
+    assert not {"source_text", "target_text"} & set(analytics.columns)
+    assert not {"source_text", "target_text"} & set(pairs.columns)
+    assert analytics.height == benchmark.height > 0
+    splits = pl.read_parquet(layers.gold / "splits.parquet")
+    assert set(benchmark["split"]) <= set(splits["split"])
+    by_pair = dict(splits.select("pair_id", "split").iter_rows())
+    assert all(by_pair[row["pair_id"]] == row["split"] for row in benchmark.iter_rows(named=True))
+    manifest = load_json(layers.platinum / "benchmark" / "manifest.json")
+    assert manifest["examples"] == benchmark.height
+    assert sum(c["examples"] for c in manifest["counts"]) == benchmark.height
+    assert {"degree_level", "specialty_code", "defense_year"} <= set(benchmark.columns)
+    license_columns = {"dissertation_license_id", "autoreferat_license_id", "allows_redistribution"}
+    assert license_columns <= set(benchmark.columns) & set(analytics.columns) & set(pairs.columns)
+    assert set(benchmark["dissertation_license_id"]) == {"unknown"}
+    assert not benchmark["allows_redistribution"].any()
+    assert sum(c["examples"] for c in manifest["counts"]) == benchmark.height
+    assert {"dissertation_license_id", "autoreferat_license_id"} <= set(manifest["counts"][0])

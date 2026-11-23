@@ -3,7 +3,11 @@ from typing import Annotated
 
 import typer
 
+from ukrscisumm.calibration import run_pairing_eval
+from ukrscisumm.catalog import run_catalog
+from ukrscisumm.check import run_check
 from ukrscisumm.classify import run_classify
+from ukrscisumm.export import run_export
 from ukrscisumm.fetch import (
     ListingMethod,
     PoliteSession,
@@ -13,9 +17,11 @@ from ukrscisumm.fetch import (
     read_handle_list,
 )
 from ukrscisumm.funnel import write_funnel
-from ukrscisumm.gate import run_gate
+from ukrscisumm.licenses import run_licenses
+from ukrscisumm.matching import run_gold
 from ukrscisumm.meta import run_meta
 from ukrscisumm.pipeline import Layers, configure_logging
+from ukrscisumm.platinum import run_align
 from ukrscisumm.prefilter import run_prefilter
 from ukrscisumm.repositories import filter_repositories
 from ukrscisumm.settings import DATA_ROOT, REPOSITORY_ROOT, load_settings
@@ -32,7 +38,6 @@ RootOption = Annotated[
     Path, typer.Option(help="Data root holding stone/, bronze/, silver/, quarantine/.")
 ]
 MANIFESTS = REPOSITORY_ROOT / "manifests"
-SILVER_STEPS = (run_classify, run_texts, run_meta, run_structure, run_gate)
 
 
 @app.callback()
@@ -170,42 +175,102 @@ def texts(
     run_texts(root, refresh)
 
 
-@app.command()
-def meta(root: RootOption = DATA_ROOT) -> None:
-    """Step 3: collect metadata into meta.json."""
-    run_meta(root)
+RefreshOption = Annotated[
+    bool, typer.Option(help="Process documents whose output exists again, after a code change.")
+]
 
 
 @app.command()
-def structure(root: RootOption = DATA_ROOT) -> None:
-    """Step 4: recover the structure of the dissertation and the autoreferat."""
-    run_structure(root)
+def meta(refresh: RefreshOption = False, root: RootOption = DATA_ROOT) -> None:
+    """Step 3: collect metadata and match keys into meta.json per document."""
+    run_meta(root, refresh)
 
 
 @app.command()
-def gate(root: RootOption = DATA_ROOT) -> None:
-    """Step 5: final checks before gold, report on failures."""
-    run_gate(root)
+def structure(refresh: RefreshOption = False, root: RootOption = DATA_ROOT) -> None:
+    """Step 4: recover the structure of every dissertation and autoreferat on its own."""
+    run_structure(root, refresh)
 
 
 @app.command()
-def silver(root: RootOption = DATA_ROOT) -> None:
-    """Run steps 1 to 5: bronze -> silver."""
-    for step in SILVER_STEPS:
-        step(root)
+def check(refresh: RefreshOption = False, root: RootOption = DATA_ROOT) -> None:
+    """Step 5: identity checks that quarantine, quality checks that only flag."""
+    run_check(root, refresh)
+
+
+@app.command()
+def catalog(root: RootOption = DATA_ROOT) -> None:
+    """Step 6: write silver/_catalog.parquet, one row per bronze file with its match keys."""
+    run_catalog(root)
+
+
+@app.command()
+def silver(refresh: RefreshOption = False, root: RootOption = DATA_ROOT) -> None:
+    """Run the silver steps 1 to 6: classify, texts, meta, structure, check, catalog."""
+    run_classify(root, refresh)
+    run_texts(root, refresh)
+    run_meta(root, refresh)
+    run_structure(root, refresh)
+    run_check(root, refresh)
+    run_catalog(root)
+
+
+@app.command()
+def gold(root: RootOption = DATA_ROOT) -> None:
+    """Gold: candidate edges with features and scores, one-to-one matching, unmatched documents
+    with reasons, author-grouped splits."""
+    run_gold(root)
+
+
+@app.command()
+def pairing_eval(
+    output: Annotated[Path, typer.Option(help="Folder of the report.")] = REPOSITORY_ROOT
+    / ".artifacts"
+    / "pairing"
+    / "eval",
+    root: RootOption = DATA_ROOT,
+) -> None:
+    """Score the calibration set and the witness cases against the gold outputs of a root."""
+    run_pairing_eval(root, output)
+
+
+@app.command()
+def licenses(
+    refresh: Annotated[bool, typer.Option(help="Fetch items that have a license receipt.")] = False,
+    skip_fetch: Annotated[bool, typer.Option(help="Do not use the network.")] = False,
+    root: RootOption = DATA_ROOT,
+) -> None:
+    """Fetch the licenses of the items behind aligned pairs, then normalize them into
+    platinum/licenses.parquet."""
+    run_licenses(root, not skip_fetch, refresh)
+
+
+@app.command()
+def platinum(
+    skip_licenses_fetch: Annotated[
+        bool, typer.Option(help="Do not fetch licenses, use the receipts on disk.")
+    ] = False,
+    root: RootOption = DATA_ROOT,
+) -> None:
+    """Platinum: align the accepted pairs into examples, fetch and normalize their licenses, then
+    export the benchmark and the analytics without source text."""
+    run_align(root)
+    run_licenses(root, not skip_licenses_fetch)
+    run_export(root)
 
 
 @app.command()
 def e2e(
-    handles: Annotated[Path, typer.Argument(help="File with item handle URLs.")],
     skip_fetch: Annotated[bool, typer.Option(help="Do not fetch, use what bronze has.")] = False,
     report_only: Annotated[bool, typer.Option(help="Run nothing, only count from disk.")] = False,
     root: RootOption = DATA_ROOT,
 ) -> None:
-    """Fetch a handle list into bronze, run bronze -> silver and report the funnel."""
-    urls = read_handle_list(handles)
+    """Run bronze (prefilter, fetch), silver, gold, platinum and the funnel over the bronze of the
+    data root."""
     if not report_only:
         if not skip_fetch:
-            fetch_items(urls, root, PoliteSession(load_settings().fetch))
-        silver(root)
-    write_funnel(root, handles, urls)
+            bronze(root)
+        silver(False, root)
+        run_gold(root)
+        platinum(skip_fetch, root)
+    write_funnel(root)

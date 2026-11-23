@@ -39,6 +39,21 @@ front_pages = 40
 max_title_lines = 6
 max_preamble = 0.3
 
-[gate]
+[check]
 min_chapters = 2
+front_pages = 4
 max_candidates = 30
+
+[pairing]
+year_window = 1
+accept_score = 0.75
+review_score = 0.5
+ambiguity_margin = 0.1
+near_duplicate = 0.9
+weights = { title = 0.3, author = 0.1, supervisor = 0.1, udc = 0.05, chapter_titles = 0.1, conclusions = 0.35 }
+split_seed = 2026
+train_share = 0.8
+validation_share = 0.1
+
+[platinum]
+min_alignment_similarity = 0.3

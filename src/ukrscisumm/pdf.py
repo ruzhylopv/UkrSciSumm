@@ -1,5 +1,6 @@
 import re
 import subprocess
+from functools import cache
 from pathlib import Path
 
 
@@ -58,8 +59,9 @@ def page_count(path: Path) -> int:
     return int(match.group(1))
 
 
+@cache
 def pdftotext_version() -> str | None:
-    """Read the installed pdftotext version.
+    """Read the installed pdftotext version, once per process.
 
     Returns:
         The version, None if it cannot be parsed.

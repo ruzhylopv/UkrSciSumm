@@ -1,0 +1,47 @@
+[[witness]]
+case = "Cross-item pair"
+items = ["ekhnuir-16515", "ekhnuir-16690"]
+expect = "accepted_pair"
+
+[[witness]]
+case = "Same author, two works"
+items = ["ekhnuir-13159", "ekhnuir-13161"]
+expect = "no_pair"
+
+[[witness]]
+case = "Same surname and patronymic, same-item pairs"
+items = ["onua-24723", "onua-27833"]
+expect = "accepted_same_item"
+
+[[witness]]
+case = "Same surname and patronymic, no cross pair"
+items = ["onua-24723", "onua-27833"]
+expect = "no_pair"
+
+[[witness]]
+case = "Same surname, other repository"
+items = ["ekhnuir-14152", "onua-12897"]
+expect = "no_pair"
+
+[[witness]]
+case = "Same-day defenses"
+items = ["onua-10682", "onua-10683"]
+expect = "unmatched"
+
+[[witness]]
+case = "Admin PDF next to a dissertation"
+items = ["onua-27843"]
+expect = "role"
+file = "Ref_Кузнєцов.pdf"
+role = "autoreferat"
+
+[[witness]]
+case = "Partner only as .doc"
+items = ["onua-14635", "onua-14639"]
+expect = "unmatched"
+reason = "partner_unsupported_format"
+
+[[witness]]
+case = "Not a dissertation"
+items = ["ekhnuir-23750", "ekhnuir-25350"]
+expect = "no_documents"

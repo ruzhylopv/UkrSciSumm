@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import polars as pl
 import requests
 from requests.adapters import HTTPAdapter
 
@@ -12,11 +13,9 @@ from ukrscisumm.fetch import (
     read_handle_list,
     safe_name,
 )
-from ukrscisumm.funnel import build_funnel
-from ukrscisumm.models import DocumentRoles, Receipt
-from ukrscisumm.pipeline import Layers
+from ukrscisumm.funnel import repository_funnel
+from ukrscisumm.models import Receipt
 from ukrscisumm.settings import load_settings
-from ukrscisumm.storage import save_json
 
 
 def test_doc_id_skips_generic_host_labels() -> None:
@@ -116,43 +115,39 @@ def test_polite_session_retries_transient_errors() -> None:
     assert session.headers["User-Agent"] == load_settings().fetch.user_agent
 
 
-def test_funnel_counts_documents_lost_at_each_layer(layers: Layers) -> None:
-    urls = [f"https://ir.example.org/handle/1/{n}" for n in (1, 2, 3)]
-    for n in (1, 3):
-        receipt = Receipt(
-            given_url=urls[n - 1],
-            handle_url=urls[n - 1],
-            handle=f"1/{n}",
-            item_uuid=None,
-            api_base="https://ir.example.org/server/api",
-            fetched_at="2026-11-17T00:00:00+00:00",
-            files=[],
-        )
-        save_json(layers.bronze / f"example-{n}" / "receipt.json", receipt)
-        documents = {"dissertation": f"d-00000000000{n}", "autoreferat": f"d-00000000001{n}"}
-        roles = DocumentRoles(doc_id=f"example-{n}", counts={}, files=[], documents=documents)
-        save_json(layers.silver / f"example-{n}" / "roles.json", roles)
-        save_json(layers.documents / documents["dissertation"] / "text.json", {})
-    save_json(layers.documents / "d-000000000011" / "text.json", {})
-    save_json(layers.quarantine / "d-000000000013.json", {"stage": "text", "reason": "needs_ocr"})
-    save_json(
-        layers.stages / "roles.json",
-        [{"doc_id": f"example-{n}", "status": "ok", "reason": None} for n in (1, 3)],
+def catalog_row(repository: str, item: str, doc_id: str | None, **fields: Any) -> dict[str, Any]:
+    return {
+        "repository": repository,
+        "item": item,
+        "format": "pdf" if doc_id else "none",
+        "doc_id": doc_id,
+        "is_owner": True if doc_id else None,
+        "role": None,
+        "status": None,
+        "flagged": None,
+    } | fields
+
+
+def test_funnel_counts_items_files_and_documents_per_repository() -> None:
+    a, b = "a.example.org", "b.example.org"
+    ok = {"status": "ok", "flagged": []}
+    rows = [
+        catalog_row(a, "a-1", "d-1", role="dissertation", **ok),
+        catalog_row(a, "a-1", "d-2", role="autoreferat", **ok),
+        catalog_row(a, "a-2", "d-3", role="autoreferat", status="quarantined", flagged=[]),
+        catalog_row(a, "a-2", "d-4", role="review", status="skipped"),
+        catalog_row(a, "a-3", None),
+        catalog_row(b, "b-1", "d-3", role="autoreferat", is_owner=False),
+    ]
+    catalog = pl.DataFrame(rows, schema_overrides={"flagged": pl.List(pl.String)})
+    stone = pl.DataFrame(
+        {"repository": [a], "stone_items": [100], "candidates": [5]},
+        schema={"repository": pl.String, "stone_items": pl.UInt32, "candidates": pl.UInt32},
     )
-    save_json(
-        layers.stages / "structure.json",
-        [{"doc_id": "example-1", "status": "error", "reason": "ValueError('x')"}],
-    )
-    report = build_funnel(layers.root, urls)
-    assert report["counts"] == {
-        "input": 3,
-        "bronze": 2,
-        "roles": 2,
-        "text": 1,
-        "structure": 0,
-        "gate": 0,
-    }
-    assert report["lost"]["bronze"][0]["doc_id"] == "example-2"
-    assert report["lost"]["text"][0]["reason"] == "autoreferat: needs_ocr"
-    assert report["lost"]["structure"][0]["reason"] == "ValueError('x')"
-    assert report["passed"] == []
+    funnel = repository_funnel(catalog, stone).to_dicts()
+    first, second = funnel
+    assert (first["stone_items"], first["candidates"], first["bronze_items"]) == (100, 5, 3)
+    assert (first["items_without_files"], first["files"], first["pdfs"]) == (1, 4, 4)
+    assert (first["documents"], first["dissertation"], first["autoreferat"]) == (4, 1, 2)
+    assert (first["review"], first["ok"], first["quarantined"], first["flagged"]) == (1, 2, 1, 0)
+    assert (second["repository"], second["bronze_items"], second["documents"]) == (b, 1, 0)

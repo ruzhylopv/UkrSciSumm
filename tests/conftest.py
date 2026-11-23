@@ -2,12 +2,17 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+import polars as pl
 import pytest
 
+from ukrscisumm.catalog import DOCUMENT_COLUMNS, FILE_COLUMNS, describe_document
+from ukrscisumm.check import check_document
 from ukrscisumm.document import Document
-from ukrscisumm.models import DocumentRecord, DocumentRoles, RoleSignals
+from ukrscisumm.meta import collect_meta
+from ukrscisumm.models import DocumentRecord, RoleSignals
 from ukrscisumm.pipeline import Layers, document_id
 from ukrscisumm.storage import save_json, write_pages
+from ukrscisumm.structure import recover_structure
 
 DISSERTATION_PAGES = [
     "АНОТАЦІЯ\nТекст анотації українською мовою.\nABSTRACT\nEnglish abstract text.",
@@ -49,32 +54,47 @@ def layers(tmp_path: Path) -> Layers:
     return Layers(tmp_path)
 
 
+def synthetic_record(doc_id: str, role: str, owner: str, **fields: Any) -> DocumentRecord:
+    """Build the document record of a synthetic PDF."""
+    values: dict[str, Any] = {
+        "doc_id": doc_id,
+        "sha256": doc_id.removeprefix("d-").ljust(64, "0"),
+        "owner": owner,
+        "also_in": [],
+        "owned_by": "only",
+        "file": f"{role}.pdf",
+        "pages": 200 if role == "dissertation" else 24,
+        "error": None,
+        "title_page": None,
+        "role": role,
+        "decided_by": "title",
+        "votes": {"title": role, "name": None, "desc": None, "repository": None, "pages": None},
+        "conflict": False,
+    }
+    return DocumentRecord.model_validate(values | fields)
+
+
 @pytest.fixture
-def silver_document(layers: Layers) -> str:
-    """An item in silver owning a dissertation and an autoreferat with synthetic clean pages in
-    their document folders; returns the item id."""
-    item = "test-1"
+def silver_document(layers: Layers) -> dict[str, str]:
+    """A dissertation and an autoreferat of one item in silver with synthetic clean pages in
+    their document folders; returns the document ids by role."""
     pages = {"dissertation": DISSERTATION_PAGES, "autoreferat": AUTOREFERAT_PAGES}
     for role, doc_id in SILVER_DOCUMENTS.items():
         write_pages(layers.documents / doc_id / "clean.jsonl", pages[role])
-    roles = DocumentRoles(
-        doc_id=item,
-        counts={"dissertation": 1, "autoreferat": 1},
-        files=[],
-        documents=SILVER_DOCUMENTS,
-    )
-    save_json(layers.silver / item / "roles.json", roles)
-    return item
+        save_json(
+            layers.documents / doc_id / "document.json", synthetic_record(doc_id, role, "test-1")
+        )
+    return SILVER_DOCUMENTS
 
 
 @pytest.fixture
-def dissertation_document(layers: Layers, silver_document: str) -> Document:
+def dissertation_document(layers: Layers, silver_document: dict[str, str]) -> Document:
     """The synthetic dissertation as a Document."""
     return Document(layers.documents / SILVER_DOCUMENTS["dissertation"] / "clean.jsonl")
 
 
 @pytest.fixture
-def autoreferat_document(layers: Layers, silver_document: str) -> Document:
+def autoreferat_document(layers: Layers, silver_document: dict[str, str]) -> Document:
     """The synthetic autoreferat as a Document."""
     return Document(layers.documents / SILVER_DOCUMENTS["autoreferat"] / "clean.jsonl")
 
@@ -186,7 +206,8 @@ def title_page(role: str, author: str, title: str, degree: str, council: str, da
     return (
         f"Міністерство освіти і науки України\n{author}\nУДК 347.1\n{title}\nАвтореферат "
         f"дисертації на здобуття наукового ступеня {degree}\nНауковий керівник Петренко Петро "
-        f"Петрович\nЗахист відбудеться {date} на засіданні спеціалізованої вченої ради {council}"
+        f"Петрович\nЗахист відбудеться {date} о 14 годині на засіданні спеціалізованої вченої "
+        f"ради {council}"
     )
 
 
@@ -289,10 +310,47 @@ def witness_signals() -> dict[str, tuple[RoleSignals, str]]:
     return WITNESS_SIGNALS
 
 
+COLLECTION_UUID = "c0111111-0000-0000-0000-000000000001"
+API_BASE = "https://repository.example.ua/server/api"
+
+
+def write_bronze_item(layers: Layers, owner: str, case: dict[str, Any]) -> None:
+    """Write the item.json, collection.json and receipt.json of a synthetic owner item and the
+    stone collection list its collection path comes from."""
+    surname, given = case["author"].split(" ", 1)
+    metadata = {
+        "dc.title": [{"value": f"{case['title']} : дис. … канд. юрид. наук."}],
+        "dc.contributor.author": [{"value": f"{surname}, {given}"}],
+        "dc.language.iso": [{"value": "uk"}],
+    }
+    folder = layers.bronze / owner
+    save_json(folder / "item.json", {"uuid": f"u-{owner}", "metadata": metadata})
+    save_json(folder / "collection.json", {"uuid": COLLECTION_UUID, "name": "Д 41.086.01"})
+    receipt = {
+        "given_url": f"https://hdl.handle.net/1/{owner}",
+        "handle_url": f"https://repository.example.ua/handle/1/{owner}",
+        "handle": f"1/{owner}",
+        "item_uuid": f"u-{owner}",
+        "api_base": API_BASE,
+        "fetched_at": "2026-11-18T20:16:14+00:00",
+        "files": [],
+    }
+    save_json(folder / "receipt.json", receipt)
+    collections = {
+        COLLECTION_UUID: {
+            "handle": "1/1",
+            "name": "Д 41.086.01",
+            "path": "Дисертації > Спеціалізована вчена рада Д 41.086.01",
+        }
+    }
+    save_json(layers.stone / "repository.example.ua" / "collections.json", collections)
+
+
 @pytest.fixture
 def silver_corpus(layers: Layers) -> dict[str, DocumentRecord]:
     """Synthetic silver documents mirroring the witness cases: document.json and clean pages
-    with a title page per document; returns the records by document id."""
+    with a title page per document, and the bronze item of every owner; returns the records by
+    document id."""
     records = {}
     for n, case in enumerate(SILVER_CASES):
         sha256 = hashlib.sha256(f"{case['case']}:{n}".encode()).hexdigest()
@@ -306,23 +364,46 @@ def silver_corpus(layers: Layers) -> dict[str, DocumentRecord]:
             "Д 41.086.01",
             "26 жовтня 2018 р.",
         )
-        record = DocumentRecord(
-            doc_id=doc_id,
+        record = synthetic_record(
+            doc_id,
+            role,
+            case["owner"],
             sha256=sha256,
-            owner=case["owner"],
             also_in=case.get("also_in", []),
             owned_by="author" if case.get("also_in") else "only",
             file=f"{role}_{n}.pdf",
-            pages=200 if role == "dissertation" else 24,
-            error=None,
             title_page=" ".join(page.split()),
-            role=role,
-            decided_by="title",
-            votes={"title": role, "name": None, "desc": None, "repository": None, "pages": None},
-            conflict=False,
         )
         pages = [page, *(AUTOREFERAT_PAGES if role == "autoreferat" else DISSERTATION_PAGES)]
         save_json(layers.documents / doc_id / "document.json", record)
         write_pages(layers.documents / doc_id / "clean.jsonl", pages)
+        write_bronze_item(layers, case["owner"], case)
         records[doc_id] = record
     return records
+
+
+@pytest.fixture
+def gold_catalog(layers: Layers, silver_corpus: dict[str, DocumentRecord]) -> pl.DataFrame:
+    """The silver catalog of the synthetic corpus after the meta, structure and check steps, one
+    row per document, with the owner's files empty."""
+    rows = []
+    for doc_id, record in silver_corpus.items():
+        if record.role in ("dissertation", "autoreferat"):
+            collect_meta(layers, doc_id)
+            recover_structure(layers, doc_id)
+            check_document(layers, doc_id)
+        row = describe_document(layers, doc_id)
+        rows.append(
+            row
+            | {
+                "item": record.owner,
+                "repository": "repository.example.ua",
+                "item_uuid": f"u-{record.owner}",
+                "is_owner": True,
+                "also_in": record.also_in,
+                "sha256": record.sha256,
+                "format": "pdf",
+            }
+        )
+    schema = FILE_COLUMNS | DOCUMENT_COLUMNS
+    return pl.DataFrame([{key: row.get(key) for key in schema} for row in rows], schema=schema)
