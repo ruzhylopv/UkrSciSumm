@@ -159,9 +159,15 @@ def classify(
 
 
 @app.command()
-def texts(root: RootOption = DATA_ROOT) -> None:
-    """Step 2: extract page-level text and run quality checks."""
-    run_texts(root)
+def texts(
+    refresh: Annotated[
+        bool, typer.Option(help="Extract documents that already have a text.json or failed.")
+    ] = False,
+    root: RootOption = DATA_ROOT,
+) -> None:
+    """Step 2: extract page-level text per document, detect its language and run quality
+    checks; incremental, see --refresh."""
+    run_texts(root, refresh)
 
 
 @app.command()

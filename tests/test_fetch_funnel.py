@@ -13,7 +13,7 @@ from ukrscisumm.fetch import (
     safe_name,
 )
 from ukrscisumm.funnel import build_funnel
-from ukrscisumm.models import Receipt
+from ukrscisumm.models import DocumentRoles, Receipt
 from ukrscisumm.pipeline import Layers
 from ukrscisumm.settings import load_settings
 from ukrscisumm.storage import save_json
@@ -117,38 +117,42 @@ def test_polite_session_retries_transient_errors() -> None:
 
 
 def test_funnel_counts_documents_lost_at_each_layer(layers: Layers) -> None:
-    fetched_url, missing_url = (
-        "https://ir.example.org/handle/1/1",
-        "https://ir.example.org/handle/1/2",
-    )
-    receipt = Receipt(
-        given_url=fetched_url,
-        handle_url=fetched_url,
-        handle="1/1",
-        item_uuid=None,
-        api_base="https://ir.example.org/server/api",
-        fetched_at="2026-11-17T00:00:00+00:00",
-        files=[],
-    )
-    save_json(layers.bronze / "example-1" / "receipt.json", receipt)
-    for stage in ("roles", "text"):
-        save_json(
-            layers.stages / f"{stage}.json",
-            [{"doc_id": "example-1", "status": "ok", "reason": None}],
+    urls = [f"https://ir.example.org/handle/1/{n}" for n in (1, 2, 3)]
+    for n in (1, 3):
+        receipt = Receipt(
+            given_url=urls[n - 1],
+            handle_url=urls[n - 1],
+            handle=f"1/{n}",
+            item_uuid=None,
+            api_base="https://ir.example.org/server/api",
+            fetched_at="2026-11-17T00:00:00+00:00",
+            files=[],
         )
+        save_json(layers.bronze / f"example-{n}" / "receipt.json", receipt)
+        documents = {"dissertation": f"d-00000000000{n}", "autoreferat": f"d-00000000001{n}"}
+        roles = DocumentRoles(doc_id=f"example-{n}", counts={}, files=[], documents=documents)
+        save_json(layers.silver / f"example-{n}" / "roles.json", roles)
+        save_json(layers.documents / documents["dissertation"] / "text.json", {})
+    save_json(layers.documents / "d-000000000011" / "text.json", {})
+    save_json(layers.quarantine / "d-000000000013.json", {"stage": "text", "reason": "needs_ocr"})
+    save_json(
+        layers.stages / "roles.json",
+        [{"doc_id": f"example-{n}", "status": "ok", "reason": None} for n in (1, 3)],
+    )
     save_json(
         layers.stages / "structure.json",
         [{"doc_id": "example-1", "status": "error", "reason": "ValueError('x')"}],
     )
-    report = build_funnel(layers.root, [fetched_url, missing_url])
+    report = build_funnel(layers.root, urls)
     assert report["counts"] == {
-        "input": 2,
-        "bronze": 1,
-        "roles": 1,
+        "input": 3,
+        "bronze": 2,
+        "roles": 2,
         "text": 1,
         "structure": 0,
         "gate": 0,
     }
     assert report["lost"]["bronze"][0]["doc_id"] == "example-2"
+    assert report["lost"]["text"][0]["reason"] == "autoreferat: needs_ocr"
     assert report["lost"]["structure"][0]["reason"] == "ValueError('x')"
     assert report["passed"] == []

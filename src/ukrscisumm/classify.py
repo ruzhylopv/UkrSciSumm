@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 import polars as pl
 
 from ukrscisumm.fetch import safe_name
+from ukrscisumm.glyphs import fix_glyphs, is_broken
 from ukrscisumm.models import DocumentRecord, DocumentRoles, FileRole, Receipt, RoleSignals
 from ukrscisumm.pdf import page_count, pdftotext
 from ukrscisumm.pipeline import (
@@ -154,8 +155,8 @@ def role_by_pages(pages: int | None) -> str | None:
 
 
 def title_page(path: Path) -> str | None:
-    """Find the title page: the first page with real text, as one line with letter-spacing
-    undone.
+    """Find the title page: the first page with real text, as one line with shifted Cyrillic
+    glyphs repaired and letter-spacing undone.
 
     Args:
         path: PDF file.
@@ -165,7 +166,7 @@ def title_page(path: Path) -> str | None:
     """
     settings = load_settings().roles
     for page in pdftotext(path, is_layout=False, first_page=1, last_page=settings.title_pages):
-        text = unspace(squash(page))
+        text = unspace(squash(fix_glyphs(page) if is_broken(page) else page))
         if len(text) >= settings.min_title_chars:
             return text
     return None
@@ -616,9 +617,10 @@ def settle_owners(
 def write_item_roles(
     layers: Layers, items: list[BronzeItem], records: dict[str, DocumentRecord]
 ) -> None:
-    """Rebuild the item-based silver read by steps 2 to 5 until they work per document: every
+    """Rebuild the item-based silver read by steps 3 to 5 until they work per document: every
     item folder and item quarantine file goes, and items owning exactly one dissertation and one
-    autoreferat get silver/{item}/roles.json. Every item's role counts are logged and recorded in
+    autoreferat get silver/{item}/roles.json with their document ids. Every item's role counts
+    are logged and recorded in
     silver/_stages/roles.json for the funnel; no item is quarantined for lack of a partner.
 
     Args:
@@ -655,7 +657,12 @@ def write_item_roles(
         summary = ", ".join(f"{role}={n}" for role, n in counts.items() if n) or "no owned PDF"
         logger.info("%s: [%s]", item.item, summary)
         if counts["dissertation"] == 1 and counts["autoreferat"] == 1:
-            roles = DocumentRoles(doc_id=item.item, counts=counts, files=files)
+            documents = {
+                record.role: record.doc_id
+                for record in owned[item.item]
+                if record.role in TEXT_ROLES
+            }
+            roles = DocumentRoles(doc_id=item.item, counts=counts, files=files, documents=documents)
             save_json(layers.silver / item.item / "roles.json", roles)
             outcomes.append({"doc_id": item.item, "status": "ok", "reason": None})
         else:

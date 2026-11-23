@@ -5,7 +5,13 @@ from ukrscisumm.autoreferat import parse_autoreferat
 from ukrscisumm.dissertation import parse_dissertation
 from ukrscisumm.document import Document
 from ukrscisumm.models import Autoreferat, Dissertation
-from ukrscisumm.pipeline import Layers, paired_items, run_step, update_diagnostics
+from ukrscisumm.pipeline import (
+    Layers,
+    item_clean_texts,
+    paired_items,
+    run_step,
+    update_diagnostics,
+)
 from ukrscisumm.storage import save_json
 
 PARSER = "structure/1"
@@ -91,11 +97,10 @@ def recover_structure(layers: Layers, doc_id: str) -> str:
     folder = layers.silver / doc_id
     for role in STRUCTURE_ROLES:
         (folder / f"{role}.json").unlink(missing_ok=True)
-    dissertation, dissertation_warnings = parse_dissertation(
-        Document(folder / "dissertation.clean.jsonl")
-    )
+    texts = item_clean_texts(layers, doc_id)
+    dissertation, dissertation_warnings = parse_dissertation(Document(texts["dissertation"]))
     autoreferat, autoreferat_warnings = parse_autoreferat(
-        Document(folder / "autoreferat.clean.jsonl"), dissertation.chapters
+        Document(texts["autoreferat"]), dissertation.chapters
     )
     diagnostics = summarize(dissertation, autoreferat, dissertation_warnings, autoreferat_warnings)
     head = {"doc_id": doc_id, "parser": PARSER, "offsets": OFFSETS}

@@ -68,17 +68,19 @@ class FileRole(BaseModel):
 
 class DocumentRoles(BaseModel):
     """Roles of the PDFs an item owns, silver/{item}/roles.json, written for items holding exactly
-    one dissertation and one autoreferat until the item-based steps 2 to 5 are replaced.
+    one dissertation and one autoreferat until the item-based steps 3 to 5 are replaced.
 
     Attributes:
         doc_id: Bronze item id.
         counts: Number of files per role.
         files: Every PDF the item owns, with its role.
+        documents: Document id of the item's dissertation and autoreferat, by role.
     """
 
     doc_id: str
     counts: dict[str, int]
     files: list[FileRole]
+    documents: dict[str, str]
 
 
 class RoleSignals(BaseModel):
@@ -138,6 +140,25 @@ class DocumentRecord(BaseModel):
     decided_by: str | None
     votes: dict[str, str | None]
     conflict: bool
+
+
+class DocumentText(BaseModel):
+    """Language of one document's clean text, silver/documents/{doc_id}/text.json; written last
+    by the text step, so it marks a finished extraction.
+
+    Attributes:
+        doc_id: Document id.
+        pages: Page count.
+        labelled_pages: Pages long enough to get a language label.
+        language: Most frequent label among labelled pages, None without any.
+        language_shares: Share of labelled pages per language, ISO 639-1 code to share.
+    """
+
+    doc_id: str
+    pages: int
+    labelled_pages: int
+    language: str | None
+    language_shares: dict[str, float]
 
 
 class MetaField(BaseModel):

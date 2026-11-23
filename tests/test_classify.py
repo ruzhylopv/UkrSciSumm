@@ -220,6 +220,10 @@ def test_classify_collapses_shared_pdf_and_keeps_singletons(bronze: Layers) -> N
     assert not list(bronze.quarantine.glob("*.json"))
     roles = load_json(bronze.silver / "onua-1" / "roles.json")
     assert roles["counts"] == {"dissertation": 1, "autoreferat": 1, "review": 1, "other": 0}
+    assert roles["documents"] == {
+        "autoreferat": document_id(sha_of("Автореферат Ю.Боснюк.pdf")),
+        "dissertation": document_id(sha_of("Дисертація Боснюк Ю.П..pdf")),
+    }
 
 
 def test_classify_catalog_lists_every_bronze_file(bronze: Layers) -> None:
@@ -241,3 +245,11 @@ def test_classify_second_run_skips_and_refresh_reprocesses(bronze: Layers) -> No
     assert {o["status"] for o in load_stage(bronze, "classify")} == {"skipped_existing"}
     run_classify(bronze.root, should_refresh=True)
     assert {o["status"] for o in load_stage(bronze, "classify")} == {"ok", "skipped"}
+
+
+def test_title_page_repairs_shifted_cyrillic(monkeypatch: pytest.MonkeyPatch) -> None:
+    title = "Автореферат дисертації на здобуття наукового ступеня кандидата юридичних наук " * 2
+    shifted = "".join(chr(ord(char) - 0x1D6) if "а" <= char <= "я" else char for char in title)
+    monkeypatch.setattr(classify, "pdftotext", lambda *args, **kwargs: [shifted])
+    page = classify.title_page(Path("aref.pdf"))
+    assert page is not None and page.startswith("Автореферат дисертації")

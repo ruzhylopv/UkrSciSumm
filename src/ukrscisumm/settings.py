@@ -79,19 +79,26 @@ class RolesSettings(BaseModel):
 
 
 class TextsSettings(BaseModel):
-    """Thresholds of step 2, which extracts and cleans the text.
+    """Thresholds of step 2, which extracts and cleans the text and detects its language.
 
     Attributes:
         min_page_chars: A median of fewer non-space characters per page means a scanned PDF.
         min_cyrillic: Smallest share of Cyrillic among letters.
         edge_lines: Lines at the top and bottom of a page that can hold a header or footer.
         header_share: An edge line repeated on this share of pages is a running header or footer.
+        languages: ISO 639-1 codes lingua chooses from; must include «uk».
+        min_language_chars: Clean pages with fewer non-space characters get no language label.
+        min_ukrainian_pages: A smaller share of Ukrainian among labelled pages quarantines the
+            document as not Ukrainian.
     """
 
     min_page_chars: int
     min_cyrillic: float
     edge_lines: int
     header_share: float
+    languages: tuple[str, ...]
+    min_language_chars: int
+    min_ukrainian_pages: float
 
 
 class MetaSettings(BaseModel):

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ukrscisumm.models import DocumentRoles
 from ukrscisumm.storage import load_json, load_json_if_exists, save_json
 
 logger = logging.getLogger(__name__)
@@ -146,12 +147,27 @@ def silver_folder(layers: Layers, doc_id: str) -> Path:
     return layers.silver / doc_id
 
 
-def silver_docs(layers: Layers) -> list[str]:
+def quarantined_at(layers: Layers, doc_id: str) -> str | None:
+    """Find the step that quarantined a document.
+
+    Args:
+        layers: Data layers.
+        doc_id: Document or item id.
+
+    Returns:
+        The step name, None for a document that is not quarantined.
+    """
+    record = load_json_if_exists(layers.quarantine / f"{doc_id}.json")
+    return record["stage"] if record else None
+
+
+def silver_docs(layers: Layers, stage: str | None = None) -> list[str]:
     """List the dissertations and autoreferats in silver that are not quarantined; reviews and
     other files have a document.json too but go no further.
 
     Args:
         layers: Data layers.
+        stage: Also list the documents this step quarantined, so it can revisit them.
 
     Returns:
         Sorted document ids.
@@ -160,14 +176,31 @@ def silver_docs(layers: Layers) -> list[str]:
         path.parent.name
         for path in layers.documents.glob(f"{DOCUMENT_PREFIX}*/document.json")
         if load_json(path)["role"] in TEXT_ROLES
-        and not (layers.quarantine / f"{path.parent.name}.json").exists()
+        and quarantined_at(layers, path.parent.name) in (None, stage)
     )
 
 
+def item_roles(layers: Layers) -> dict[str, DocumentRoles]:
+    """Read silver/{item}/roles.json of every item holding exactly one dissertation and one
+    autoreferat.
+
+    Args:
+        layers: Data layers.
+
+    Returns:
+        Roles per item id, sorted by item id.
+    """
+    return {
+        path.parent.name: DocumentRoles.model_validate(load_json(path))
+        for path in sorted(layers.silver.glob("*/roles.json"))
+        if not path.parent.name.startswith("_")
+    }
+
+
 def paired_items(layers: Layers) -> list[str]:
-    """List the bronze items holding exactly one dissertation and one autoreferat, those with
-    silver/{item}/roles.json; the item-based steps 2 to 5 run on them until they are replaced by
-    per-document steps.
+    """List the bronze items holding exactly one dissertation and one autoreferat whose text both
+    have and neither is quarantined; the item-based steps 3 to 5 run on them until they are
+    replaced by per-document steps.
 
     Args:
         layers: Data layers.
@@ -175,8 +208,31 @@ def paired_items(layers: Layers) -> list[str]:
     Returns:
         Sorted item ids.
     """
-    paths = layers.silver.glob("*/roles.json")
-    return sorted(path.parent.name for path in paths if not path.parent.name.startswith("_"))
+    return [
+        item
+        for item, roles in item_roles(layers).items()
+        if all(
+            (layers.documents / doc_id / "text.json").exists()
+            and quarantined_at(layers, doc_id) is None
+            for doc_id in roles.documents.values()
+        )
+    ]
+
+
+def item_clean_texts(layers: Layers, item: str) -> dict[str, Path]:
+    """Find the clean text of an item's dissertation and autoreferat for the item-based steps.
+
+    Args:
+        layers: Data layers.
+        item: Bronze item id with silver/{item}/roles.json.
+
+    Returns:
+        Path of clean.jsonl in the document folder, by role.
+    """
+    roles = DocumentRoles.model_validate(load_json(layers.silver / item / "roles.json"))
+    return {
+        role: layers.documents / doc_id / "clean.jsonl" for role, doc_id in roles.documents.items()
+    }
 
 
 def update_diagnostics(layers: Layers, doc_id: str, key: str, value: Any) -> None:
@@ -275,18 +331,21 @@ def run_step(
 ) -> list[dict[str, Any]]:
     """Run one pipeline step over documents and record every outcome in silver/_stages/.
 
-    A document whose output already exists is skipped unless should_refresh is set. A document
-    whose processing raises DocumentSkipped stays in silver and goes no further; DocumentRejected
-    sends it to quarantine. Any other error is logged and recorded under the step's key in
-    diagnostics.json; the document stays in silver and the step goes on with the next one. With
-    more than one worker, documents run in a process pool and process must be picklable.
+    A document whose output already exists, or that this step quarantined before, is skipped
+    unless should_refresh is set. A document whose processing raises DocumentSkipped stays in
+    silver and goes no further; DocumentRejected sends it to quarantine, and a document this step
+    quarantined before leaves quarantine once it passes. Any other error is logged and recorded
+    under the step's key in diagnostics.json; the document stays in silver and the step goes on
+    with the next one. With more than one worker, documents run in a process pool and process
+    must be picklable.
 
     Args:
         layers: Data layers.
         stage: Step name, also its key in diagnostics.json.
         doc_ids: Documents to process.
         process: Processes one document and returns a line for the log.
-        output: Path of the file a document's processing writes, to skip finished documents.
+        output: Path of the file a document's processing writes last, to skip finished
+            documents.
         should_refresh: Whether to process documents whose output exists.
         workers: Documents processed in parallel processes.
 
@@ -295,7 +354,9 @@ def run_step(
     """
     doc_ids = list(doc_ids)
     is_done = {
-        doc_id: output is not None and not should_refresh and output(doc_id).exists()
+        doc_id: output is not None
+        and not should_refresh
+        and (output(doc_id).exists() or quarantined_at(layers, doc_id) == stage)
         for doc_id in doc_ids
     }
     pending = [doc_id for doc_id in doc_ids if not is_done[doc_id]]
@@ -316,7 +377,8 @@ def run_step(
 
 
 def record_outcome(layers: Layers, stage: str, result: dict[str, Any]) -> dict[str, Any]:
-    """Log the outcome of one document and apply it: quarantine or an error in diagnostics.json.
+    """Log the outcome of one document and apply it: quarantine, release from a quarantine of
+    this step, or an error in diagnostics.json.
 
     Args:
         layers: Data layers.
@@ -327,6 +389,9 @@ def record_outcome(layers: Layers, stage: str, result: dict[str, Any]) -> dict[s
         {"doc_id", "status", "reason"} for silver/_stages/{stage}.json.
     """
     doc_id, status, reason = result["doc_id"], result["status"], result["reason"]
+    if status in ("ok", "skipped") and quarantined_at(layers, doc_id) == stage:
+        (layers.quarantine / f"{doc_id}.json").unlink()
+        logger.info("%s: released from quarantine", doc_id)
     if status == "ok":
         logger.info("%s: %s", doc_id, result["line"])
     elif status == "skipped":

@@ -5,7 +5,13 @@ from typing import Any
 
 from ukrscisumm.degrees import field_for_code, parse_council, parse_degree
 from ukrscisumm.models import MetaField
-from ukrscisumm.pipeline import Layers, paired_items, run_step, update_diagnostics
+from ukrscisumm.pipeline import (
+    Layers,
+    item_clean_texts,
+    paired_items,
+    run_step,
+    update_diagnostics,
+)
 from ukrscisumm.settings import load_settings
 from ukrscisumm.storage import load_json, load_json_if_exists, read_pages, save_json
 from ukrscisumm.text import MONTHS, has_cyrillic, is_ukrainian, squash, strip_name, translit
@@ -250,8 +256,9 @@ def from_pdf(layers: Layers, doc_id: str, surname: str | None) -> dict[str, list
     """
     found: dict[str, list[MetaField | None]] = {key: [] for key in PDF_FIELDS}
     title_pages = load_settings().meta.title_pages
+    texts = item_clean_texts(layers, doc_id)
     for role in ("autoreferat", "dissertation"):
-        pages = read_pages(layers.silver / doc_id / f"{role}.clean.jsonl", title_pages)
+        pages = read_pages(texts[role], title_pages)
         for page in pages:
             text, flat, source = page["text"], squash(page["text"]), f"{role} p.{page['page']}"
 

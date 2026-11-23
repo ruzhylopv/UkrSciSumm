@@ -59,15 +59,18 @@ def write_text(path: Path, text: str) -> None:
     temporary.replace(path)
 
 
-def write_pages(path: Path, pages: list[str]) -> None:
+def write_pages(path: Path, pages: list[str], fields: list[dict[str, Any]] | None = None) -> None:
     """Write page texts as JSONL, one {"page": n, "text": ...} line per page, numbered from 1.
 
     Args:
         path: Target file.
         pages: Page texts in PDF order.
+        fields: More keys per page, in the same order, appended after the text.
     """
+    extra = fields or [{} for _ in pages]
     lines = [
-        json.dumps({"page": n, "text": text}, ensure_ascii=False) for n, text in enumerate(pages, 1)
+        json.dumps({"page": n, "text": text, **more}, ensure_ascii=False)
+        for n, (text, more) in enumerate(zip(pages, extra, strict=True), 1)
     ]
     write_text(path, "".join(f"{line}\n" for line in lines))
 

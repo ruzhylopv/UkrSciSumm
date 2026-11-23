@@ -6,7 +6,13 @@ from typing import Any
 from ukrscisumm.document import Document
 from ukrscisumm.models import Autoreferat, Check, Dissertation, DocumentRoles, GateResult, Receipt
 from ukrscisumm.pdf import pdftotext_version
-from ukrscisumm.pipeline import Layers, load_diagnostics, paired_items, update_diagnostics
+from ukrscisumm.pipeline import (
+    Layers,
+    item_clean_texts,
+    load_diagnostics,
+    paired_items,
+    update_diagnostics,
+)
 from ukrscisumm.settings import load_settings
 from ukrscisumm.storage import load_json, load_json_if_exists, markdown_table, save_json, write_text
 from ukrscisumm.structure import PARSER
@@ -64,14 +70,14 @@ def suspects(chapters: int, toc_chapters: int, stated: int | None, summaries: in
 
 
 def mismatch_report(
-    folder: Path, dissertation: Dissertation, autoreferat: Autoreferat
+    texts: dict[str, Path], dissertation: Dissertation, autoreferat: Autoreferat
 ) -> dict[str, Any]:
     """Describe a chapter and summary mismatch so the failing parser can be fixed: chapters from
     the body and the ToC, the count the autoreferat states, the summaries found, and the lines
     mentioning «розділ» with whether they were taken.
 
     Args:
-        folder: The document's silver folder.
+        texts: Clean text of the dissertation and the autoreferat, by role.
         dissertation: Parsed dissertation.
         autoreferat: Parsed autoreferat.
 
@@ -91,9 +97,7 @@ def mismatch_report(
     taken = {chapter.start for chapter in chapters}
     dissertation_lines = [
         {"page": page, "line": line[:150], "taken": offset in taken}
-        for page, offset, line in lines_matching(
-            folder / "dissertation.clean.jsonl", DISSERTATION_HEADING
-        )
+        for page, offset, line in lines_matching(texts["dissertation"], DISSERTATION_HEADING)
     ]
     main = autoreferat.main_content
     summary_starts = {summary.start for summary in summaries.values()}
@@ -105,7 +109,7 @@ def mismatch_report(
                 "taken": any(offset <= start <= offset + len(line) for start in summary_starts),
             }
             for page, offset, line in lines_matching(
-                folder / "autoreferat.clean.jsonl", AUTOREFERAT_MENTION, main.start, main.end
+                texts["autoreferat"], AUTOREFERAT_MENTION, main.start, main.end
             )
         ]
         if main
@@ -181,7 +185,7 @@ def check_document(layers: Layers, doc_id: str) -> GateResult:
             ),
         )
         if not is_matching:
-            mismatch = mismatch_report(folder, dissertation, autoreferat)
+            mismatch = mismatch_report(item_clean_texts(layers, doc_id), dissertation, autoreferat)
     failed = [name for name in CHECKS if name in checks and not checks[name].ok]
     return GateResult(passed=not failed, failed=failed, checks=checks, chapter_mismatch=mismatch)
 

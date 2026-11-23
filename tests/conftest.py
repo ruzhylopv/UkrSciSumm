@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from ukrscisumm.document import Document
-from ukrscisumm.models import DocumentRecord, RoleSignals
+from ukrscisumm.models import DocumentRecord, DocumentRoles, RoleSignals
 from ukrscisumm.pipeline import Layers, document_id
 from ukrscisumm.storage import save_json, write_pages
 
@@ -40,6 +40,8 @@ AUTOREFERAT_PAGES = [
     "АНОТАЦІЯ\nТекст анотації.\nABSTRACT\nAbstract text.",
 ]
 
+SILVER_DOCUMENTS = {"dissertation": "d-000000000001", "autoreferat": "d-000000000002"}
+
 
 @pytest.fixture
 def layers(tmp_path: Path) -> Layers:
@@ -49,25 +51,32 @@ def layers(tmp_path: Path) -> Layers:
 
 @pytest.fixture
 def silver_document(layers: Layers) -> str:
-    """A document in silver with synthetic clean pages of both files; returns its id."""
-    doc_id = "test-1"
-    folder = layers.silver / doc_id
-    write_pages(folder / "dissertation.clean.jsonl", DISSERTATION_PAGES)
-    write_pages(folder / "autoreferat.clean.jsonl", AUTOREFERAT_PAGES)
-    (folder / "roles.json").write_text("{}", encoding="utf-8")
-    return doc_id
+    """An item in silver owning a dissertation and an autoreferat with synthetic clean pages in
+    their document folders; returns the item id."""
+    item = "test-1"
+    pages = {"dissertation": DISSERTATION_PAGES, "autoreferat": AUTOREFERAT_PAGES}
+    for role, doc_id in SILVER_DOCUMENTS.items():
+        write_pages(layers.documents / doc_id / "clean.jsonl", pages[role])
+    roles = DocumentRoles(
+        doc_id=item,
+        counts={"dissertation": 1, "autoreferat": 1},
+        files=[],
+        documents=SILVER_DOCUMENTS,
+    )
+    save_json(layers.silver / item / "roles.json", roles)
+    return item
 
 
 @pytest.fixture
 def dissertation_document(layers: Layers, silver_document: str) -> Document:
     """The synthetic dissertation as a Document."""
-    return Document(layers.silver / silver_document / "dissertation.clean.jsonl")
+    return Document(layers.documents / SILVER_DOCUMENTS["dissertation"] / "clean.jsonl")
 
 
 @pytest.fixture
 def autoreferat_document(layers: Layers, silver_document: str) -> Document:
     """The synthetic autoreferat as a Document."""
-    return Document(layers.silver / silver_document / "autoreferat.clean.jsonl")
+    return Document(layers.documents / SILVER_DOCUMENTS["autoreferat"] / "clean.jsonl")
 
 
 def signals(

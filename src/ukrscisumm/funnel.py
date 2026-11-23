@@ -7,13 +7,12 @@ import polars as pl
 
 from ukrscisumm.fetch import doc_id_of
 from ukrscisumm.models import Receipt
-from ukrscisumm.pipeline import Layers, load_stage
+from ukrscisumm.pipeline import Layers, item_roles, load_stage, quarantined_at
 from ukrscisumm.storage import load_json, load_json_if_exists, markdown_table, save_json, write_text
 
 logger = logging.getLogger(__name__)
 
 LAYERS = ("input", "bronze", "roles", "text", "structure", "gate")
-STEP_LAYERS = ("roles", "text", "structure")
 
 
 def map_doc_ids(layers: Layers, urls: list[str]) -> dict[str, str]:
@@ -53,6 +52,42 @@ def stage_reasons(layers: Layers, stage: str) -> pl.DataFrame:
     ).with_columns(pl.lit(True).alias(f"{stage}_ran"))
 
 
+def text_reasons(layers: Layers) -> pl.DataFrame:
+    """Read why paired items lost a document at the text step, which runs per document: an item
+    is lost when its dissertation or autoreferat is quarantined, and the step has run for it once
+    both documents have a text.json or a quarantine record.
+
+    Args:
+        layers: Data layers.
+
+    Returns:
+        Columns doc_id (the item), text (the reasons per role, null for items that went on) and
+        text_ran.
+    """
+    rows = []
+    for item, roles in item_roles(layers).items():
+        documents = roles.documents
+        stages = {role: quarantined_at(layers, doc_id) for role, doc_id in documents.items()}
+        reasons = [
+            f"{role}: {load_json(layers.quarantine / f'{documents[role]}.json')['reason']}"
+            for role, stage in stages.items()
+            if stage == "text"
+        ]
+        has_run = all(
+            stage == "text" or (layers.documents / documents[role] / "text.json").exists()
+            for role, stage in stages.items()
+        )
+        rows.append(
+            {
+                "doc_id": item,
+                "text": "; ".join(reasons) or None,
+                "text_ran": True if has_run else None,
+            }
+        )
+    schema = {"doc_id": pl.String, "text": pl.String, "text_ran": pl.Boolean}
+    return pl.DataFrame(rows, schema=schema)
+
+
 def gate_reasons(layers: Layers) -> pl.DataFrame:
     """Read why documents failed the gate from silver/_gate.json.
 
@@ -77,7 +112,8 @@ def build_funnel(root: Path, urls: list[str]) -> dict[str, Any]:
 
     Every document is lost at the first layer that rejected it: bronze when not fetched, a step
     that quarantined it or failed on it, or the gate. A step that has not run since step 1 also
-    loses the document, with that as the reason.
+    loses the document, with that as the reason. The text step runs per document; an item is
+    lost there when one of its two documents is.
 
     Args:
         root: Data root.
@@ -102,7 +138,9 @@ def build_funnel(root: Path, urls: list[str]) -> dict[str, Any]:
         )
     )
     for stage, reasons in [
-        *((s, stage_reasons(layers, s)) for s in STEP_LAYERS),
+        ("roles", stage_reasons(layers, "roles")),
+        ("text", text_reasons(layers)),
+        ("structure", stage_reasons(layers, "structure")),
         ("gate", gate_reasons(layers)),
     ]:
         documents = documents.join(reasons, on="doc_id", how="left").with_columns(

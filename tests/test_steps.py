@@ -37,19 +37,20 @@ def test_clean_pages_drops_headers_page_numbers_and_debris() -> None:
             [
                 "Розділ про метод",
                 *(f"Абзац {word} частина {part}" for part in parts[:2]),
-                "12   34",
+                "10   20   30",
                 *(f"Абзац {word} частина {part}" for part in parts[2:]),
                 str(n),
             ]
         )
         for n, word in enumerate(("перший", "другий", "третій", "четвертий"), 1)
     ]
-    clean, removed = clean_pages(pages)
+    clean, paragraphs, removed = clean_pages(pages)
     assert clean[0] == "\n".join(f"Абзац перший частина {part}" for part in parts)
     assert removed["headers"] == 4
     assert removed["page_numbers"] == 4
     assert removed["debris"] == 4
     assert removed["header_lines"] == ["розділ про метод"]
+    assert paragraphs == [[], [], [], []]
 
 
 def test_is_debris_keeps_prose_tails() -> None:
@@ -119,7 +120,7 @@ def test_silver_docs_lists_unquarantined_dissertations_and_autoreferats(
     layers: Layers, silver_corpus: dict[str, DocumentRecord]
 ) -> None:
     autoreferat = next(d for d, r in silver_corpus.items() if r.role == "autoreferat")
-    save_json(layers.quarantine / f"{autoreferat}.json", {"reason": "needs_ocr"})
+    save_json(layers.quarantine / f"{autoreferat}.json", {"stage": "text", "reason": "needs_ocr"})
     save_json(layers.documents / "_report" / "document.json", {"role": "dissertation"})
     expected = sorted(
         doc_id
