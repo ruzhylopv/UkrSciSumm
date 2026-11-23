@@ -13,7 +13,7 @@ from ukrscisumm.training import TrainingResult
 @pytest.fixture
 def script() -> dict[str, Any]:
     """Import the training command without starting training."""
-    return runpy.run_path("scripts/train_lora.py")
+    return runpy.run_path("scripts/train_sft.py")
 
 
 def run_command(*arguments: str) -> subprocess.CompletedProcess[str]:
@@ -23,7 +23,7 @@ def run_command(*arguments: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.parametrize("name", ["train_lora.py", "inspect_lora.py"])
+@pytest.mark.parametrize("name", ["train_sft.py", "inspect_sft.py"])
 def test_help_does_not_import_training_runtime(name: str) -> None:
     """Expose usage without importing model or dataset libraries."""
     result = run_command(f"scripts/{name}", "--help")
@@ -39,7 +39,13 @@ def test_training_rejects_missing_or_unsupported_dataset_paths(tmp_path: Path) -
         (tmp_path / "missing.jsonl", "does not exist"),
         (unsupported, "Unsupported dataset file"),
     ):
-        result = run_command("scripts/train_lora.py", "--train-data", str(path))
+        result = run_command(
+            "scripts/train_sft.py",
+            "--config",
+            "config/full_sft.toml",
+            "--train-data",
+            str(path),
+        )
         assert result.returncode == 2
         assert message in result.stderr
 
@@ -47,25 +53,29 @@ def test_training_rejects_missing_or_unsupported_dataset_paths(tmp_path: Path) -
 def test_cli_is_a_thin_wrapper_around_the_public_api(
     script: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Route overrides, datasets, and resume selection through create_lora_trainer."""
+    """Route overrides, datasets, and resume selection through create_sft_trainer."""
     train_path, eval_path = tmp_path / "train.jsonl", tmp_path / "eval.parquet"
     train_path.write_text("{}\n")
     eval_path.write_bytes(b"")
     loaded = {train_path: object(), eval_path: object()}
     trainer = MagicMock()
     trainer.train.return_value = TrainingResult(
+        "full",
         tmp_path,
-        tmp_path / "adapter",
+        tmp_path / "model",
         tmp_path / "run.json",
         tmp_path / "m.json",
+        (),
         4,
         {},
     )
     factory = MagicMock(return_value=trainer)
-    monkeypatch.setitem(script["main"].__globals__, "create_lora_trainer", factory)
+    monkeypatch.setitem(script["main"].__globals__, "create_sft_trainer", factory)
     monkeypatch.setitem(script["main"].__globals__, "load_split", loaded.__getitem__)
     status = script["main"](
         [
+            "--config",
+            "config/full_sft.toml",
             "--train-data",
             str(train_path),
             "--eval-data",
@@ -82,6 +92,7 @@ def test_cli_is_a_thin_wrapper_around_the_public_api(
     )
     assert status == 0
     config, train_dataset, eval_dataset, version = factory.call_args.args
+    assert config.training.method == "full"
     assert config.training.output_dir == str(tmp_path / "run")
     assert config.training.max_steps == 4
     assert config.training.num_train_epochs is None
@@ -90,4 +101,9 @@ def test_cli_is_a_thin_wrapper_around_the_public_api(
     assert version == "gold-v0"
     trainer.train.assert_called_once_with(resume_from_checkpoint=True)
     factory.side_effect = ValueError("2 train examples cannot be trained")
-    assert script["main"](["--train-data", str(train_path)]) == 1
+    assert (
+        script["main"](
+            ["--config", "config/lora.toml", "--train-data", str(train_path)]
+        )
+        == 1
+    )

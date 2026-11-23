@@ -11,6 +11,7 @@ bias = "none"
 target_modules = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 
 [training]
+method = "lora"
 output_dir = "outputs/lapa-lora"
 prompt_version = "example-uk-section-summary-v1"
 max_seq_length = 8192

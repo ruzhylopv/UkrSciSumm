@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from ukrscisumm.training import create_lora_trainer, load_training_config
+from ukrscisumm.training import create_sft_trainer, load_training_config
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +15,7 @@ DATA_FORMATS = {".jsonl": "json", ".json": "json", ".parquet": "parquet"}
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
-    """Parse a LoRA training invocation and validate the supplied paths.
+    """Parse a supervised fine-tuning invocation and validate the supplied paths.
 
     Args:
         argv: Command arguments, or None to read the process arguments.
@@ -24,9 +24,17 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         Configuration and dataset paths, optional overrides, and resume selection.
     """
     parser = argparse.ArgumentParser(
-        description="Train a LoRA adapter on prepared section-summary examples."
+        description=(
+            "Fine-tune on prepared section-summary examples with the method selected by "
+            "the configuration: a LoRA adapter or the full language model."
+        )
     )
-    parser.add_argument("--config", type=Path, default=Path("config/lora.toml"))
+    parser.add_argument(
+        "--config",
+        type=Path,
+        required=True,
+        help="training TOML such as config/lora.toml or config/full_sft.toml",
+    )
     parser.add_argument(
         "--train-data",
         type=Path,
@@ -81,13 +89,16 @@ def load_split(path: Path) -> Any:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Train a LoRA adapter through the public training API.
+    """Fine-tune through the public training API with the configured method.
+
+    Only the main process keeps informational logs once the trainer knows the process
+    ranks, so distributed launches do not repeat progress messages.
 
     Args:
         argv: Command arguments, or None to read the process arguments.
 
     Returns:
-        Zero after saving the adapter and metadata, or one for an actionable failure.
+        Zero after saving the artifact and metadata, or one for an actionable failure.
     """
     arguments = parse_args(argv)
     logging.basicConfig(
@@ -114,9 +125,11 @@ def main(argv: list[str] | None = None) -> int:
         eval_dataset = (
             load_split(arguments.eval_data) if arguments.eval_data is not None else None
         )
-        trainer = create_lora_trainer(
+        trainer = create_sft_trainer(
             config, train_dataset, eval_dataset, arguments.dataset_version
         )
+        if not trainer.is_main_process:
+            logging.getLogger().setLevel(logging.WARNING)
         resume = arguments.resume_from_checkpoint
         result = trainer.train(
             resume_from_checkpoint=True if resume == "latest" else resume
@@ -129,12 +142,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     except (OSError, ValueError, RuntimeError) as error:
-        logger.error("LoRA training failed: %s", error)
+        logger.error("Training failed: %s", error)
         return 1
     logger.info(
-        "Training completed: global_step=%d adapter=%s run=%s metrics=%s",
+        "Training completed: method=%s global_step=%d artifact=%s run=%s metrics=%s",
+        result.method,
         result.global_step,
-        result.adapter_dir,
+        result.artifact_dir,
         result.run_path,
         result.metrics_path,
     )
