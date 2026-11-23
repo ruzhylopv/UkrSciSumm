@@ -6,7 +6,7 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
-ADAPTER_DIRECTORY = "adapter"
+ARTIFACT_DIRECTORIES = {"lora": "adapter", "full": "model"}
 RUN_FILE = "run.json"
 METRICS_FILE = "metrics.json"
 LIBRARIES = (
@@ -132,3 +132,15 @@ def list_checkpoints(output_dir: Path) -> list[str]:
             checkpoints, key=lambda path: int(path.name.removeprefix("checkpoint-"))
         )
     ]
+
+
+def measure_directory_size(path: Path) -> int:
+    """Sum the sizes of all files below a directory.
+
+    Args:
+        path: Artifact directory.
+
+    Returns:
+        Total size in bytes, or zero for a missing directory.
+    """
+    return sum(file.stat().st_size for file in path.rglob("*") if file.is_file())

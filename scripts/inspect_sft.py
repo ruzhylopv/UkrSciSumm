@@ -6,15 +6,16 @@ from dataclasses import replace
 from pathlib import Path
 
 from ukrscisumm.llm.huggingface import checkpoint_options, checkpoint_revision
-from ukrscisumm.training import load_training_config
+from ukrscisumm.training import AdapterReport, ParameterReport, load_training_config
 from ukrscisumm.training.artifacts import write_json
-from ukrscisumm.training.lora import AdapterReport, attach_lora
+from ukrscisumm.training.full import prepare_full_model
+from ukrscisumm.training.lora import attach_lora
 
 logger = logging.getLogger(__name__)
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
-    """Parse an adapter structure inspection request.
+    """Parse a trainable structure inspection request.
 
     Args:
         argv: Command arguments, or None to read the process arguments.
@@ -24,12 +25,18 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     """
     parser = argparse.ArgumentParser(
         description=(
-            "Attach the configured LoRA adapter to the checkpoint architecture on the "
-            "meta device and report targeted modules and parameter counts. Only the "
-            "checkpoint configuration is read; no weights are loaded."
+            "Prepare the checkpoint architecture on the meta device with the configured "
+            "method, a LoRA adapter or full fine-tuning, and report trainable modules "
+            "and parameter counts. Only the checkpoint configuration is read; no "
+            "weights are loaded."
         )
     )
-    parser.add_argument("--config", type=Path, default=Path("config/lora.toml"))
+    parser.add_argument(
+        "--config",
+        type=Path,
+        required=True,
+        help="training TOML such as config/lora.toml or config/full_sft.toml",
+    )
     parser.add_argument("--model-id", help="override the checkpoint identifier or path")
     parser.add_argument("--output", type=Path, help="write the full JSON report here")
     arguments = parser.parse_args(argv)
@@ -38,14 +45,16 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return arguments
 
 
-def inspect_structure(argv: list[str] | None = None) -> AdapterReport:
-    """Build the configured architecture without weights and attach the LoRA adapter.
+def inspect_structure(
+    argv: list[str] | None = None,
+) -> AdapterReport | ParameterReport:
+    """Build the configured architecture without weights and prepare the training method.
 
     Args:
         argv: Command arguments, or None to read the process arguments.
 
     Returns:
-        Adapter diagnostics calculated from the instantiated architecture.
+        Adapter or full fine-tuning diagnostics calculated from the architecture.
     """
     arguments = parse_args(argv)
     config = load_training_config(arguments.config)
@@ -58,15 +67,18 @@ def inspect_structure(argv: list[str] | None = None) -> AdapterReport:
     checkpoint = transformers.AutoConfig.from_pretrained(
         config.model.model_id, **checkpoint_options(config.model)
     )
+    report: AdapterReport | ParameterReport
     with torch.device("meta"):
         model = transformers.AutoModelForCausalLM.from_config(checkpoint)
-        _, report = attach_lora(
-            model, config.lora, checkpoint_revision(checkpoint, config.model)
-        )
+        if config.training.method == "lora":
+            _, report = attach_lora(
+                model, config.lora, checkpoint_revision(checkpoint, config.model)
+            )
+        else:
+            report = prepare_full_model(model)
     logger.info("Architecture: %s", type(model).__name__)
+    logger.info("Method: %s", config.training.method)
     logger.info("Decoder: %s", report.decoder_prefix)
-    logger.info("Target pattern: %s", report.target_pattern)
-    logger.info("Adapted modules: %d", len(report.adapted_modules))
     logger.info(
         "Parameters: total=%d trainable=%d (%.4f%%)",
         report.total_parameters,
@@ -86,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
         argv: Command arguments, or None to read the process arguments.
 
     Returns:
-        Zero after a verified attachment, or one when targeting or loading fails.
+        Zero after a verified preparation, or one when targeting or loading fails.
     """
     logging.basicConfig(
         level=logging.INFO,
@@ -101,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("Run uv sync --extra training first: %s", error)
         return 1
     except (OSError, ValueError) as error:
-        logger.error("LoRA inspection failed: %s", error)
+        logger.error("Inspection failed: %s", error)
         return 1
     return 0
 
