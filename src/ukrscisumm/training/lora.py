@@ -38,15 +38,18 @@ class AdapterReport:
         """Serialize diagnostics for run metadata.
 
         Returns:
-            JSON-ready counts, percentages, scope, and adapted module names.
+            JSON-ready adapter type, counts, percentages, scope, and adapted module names.
         """
         return {
+            "peft_type": "LORA",
+            "task_type": "CAUSAL_LM",
             "decoder_prefix": self.decoder_prefix,
             "target_pattern": self.target_pattern,
             "adapted_module_count": len(self.adapted_modules),
             "adapted_modules": list(self.adapted_modules),
             "total_parameters": self.total_parameters,
             "trainable_parameters": self.trainable_parameters,
+            "frozen_parameters": self.total_parameters - self.trainable_parameters,
             "trainable_percentage": self.trainable_percentage,
         }
 
