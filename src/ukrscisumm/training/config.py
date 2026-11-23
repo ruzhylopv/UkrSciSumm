@@ -12,6 +12,7 @@ type LoraBias = Literal["none", "lora_only"]
 type Scheduler = Literal["linear", "cosine", "constant", "constant_with_warmup"]
 type Optimizer = Literal["adamw_torch_fused", "adamw_torch"]
 type LoraInitialization = Literal[True, "gaussian"]
+type TrainingMethod = Literal["lora", "full"]
 
 DEFAULT_TARGET_MODULES = (
     "q_proj",
@@ -91,15 +92,17 @@ class AdapterConfig:
 class TrainingOptions:
     """Supervised prompt-completion training settings using Transformers option names.
 
-    Examples longer than max_seq_length are rejected, never truncated. The effective
-    batch size of a data-parallel run is per_device_train_batch_size multiplied by
-    gradient_accumulation_steps and the launcher's world size.
+    Both methods share the objective, data handling, and options; method only selects
+    which parameters are optimized. Examples longer than max_seq_length are rejected,
+    never truncated. The effective batch size is per_device_train_batch_size multiplied
+    by gradient_accumulation_steps and the launcher's world size.
 
     Attributes:
-        output_dir: Run directory for checkpoints, the final adapter, and metadata.
+        output_dir: Run directory for checkpoints, the final artifact, and metadata.
         prompt_version: Explicit task instruction template version.
+        learning_rate: Peak AdamW learning rate, set explicitly because it is method-specific.
+        method: lora trains a PEFT adapter; full trains all language model weights.
         max_seq_length: Maximum formatted prompt and completion tokens per example.
-        learning_rate: Peak AdamW learning rate.
         weight_decay: AdamW decoupled weight decay.
         per_device_train_batch_size: Training examples per process and micro-step.
         per_device_eval_batch_size: Evaluation examples per process and step.
@@ -110,7 +113,7 @@ class TrainingOptions:
         lr_scheduler_type: Learning-rate schedule after warmup.
         max_grad_norm: Gradient clipping norm.
         optim: Transformers optimizer implementation.
-        seed: Seed for adapter initialization, data order, and dropout.
+        seed: Seed for LoRA initialization, data order, and dropout.
         bf16: Whether the trainer runs forward and backward passes under BF16 autocast.
         gradient_checkpointing: Whether decoder activations are recomputed to save memory.
         logging_steps: Optimizer steps between training loss records.
@@ -121,8 +124,9 @@ class TrainingOptions:
 
     output_dir: str
     prompt_version: str
+    learning_rate: float
+    method: TrainingMethod = "lora"
     max_seq_length: int = 8192
-    learning_rate: float = 2e-4
     weight_decay: float = 0.0
     per_device_train_batch_size: int = 1
     per_device_eval_batch_size: int = 1
@@ -152,6 +156,8 @@ class TrainingOptions:
             raise ValueError(
                 f"Unknown prompt_version {self.prompt_version!r}"
             ) from error
+        if self.method not in ("lora", "full"):
+            raise ValueError("method must be lora or full")
         for name in (
             "max_seq_length",
             "per_device_train_batch_size",
@@ -203,16 +209,17 @@ class TrainingOptions:
 
 @dataclass(frozen=True, slots=True)
 class TrainingConfig:
-    """A complete LoRA training configuration independent of dataset location.
+    """A complete supervised fine-tuning configuration independent of dataset location.
 
     The shared ModelConfig selects the checkpoint, revision, weight precision, and
     attention implementation. Its inference-only fields are not used for training; the
-    distributed launcher assigns devices.
+    distributed launcher assigns devices. Full fine-tuning optimizes the base weights
+    directly, so it requires float32 master weights; bf16 keeps BF16 compute.
 
     Attributes:
         model: Base checkpoint settings shared with inference.
         training: Supervised training, checkpointing, and output settings.
-        lora: PEFT LoRA adapter settings.
+        lora: PEFT LoRA adapter settings, used only when training.method is lora.
     """
 
     model: ModelConfig
@@ -227,30 +234,38 @@ class TrainingConfig:
         if not isinstance(self.lora, AdapterConfig):
             raise ValueError("lora must be an AdapterConfig")
         if self.model.backend != "huggingface":
-            raise ValueError("LoRA training supports only the huggingface backend")
+            raise ValueError("Training supports only the huggingface backend")
         if self.model.adapter_path is not None:
+            raise ValueError("Training on top of adapter_path is unsupported")
+        if self.training.method == "full" and self.lora != AdapterConfig():
+            raise ValueError("LoRA settings apply only to method lora")
+        if self.training.method == "full" and self.model.dtype != "float32":
             raise ValueError(
-                "Training a new adapter on top of adapter_path is unsupported"
+                "method full optimizes the base weights directly and requires "
+                "dtype float32 master weights; bf16 = true keeps BF16 compute"
             )
 
     def to_dict(self) -> dict[str, dict[str, object]]:
         """Serialize the settings that determine a training run.
 
         Returns:
-            JSON-ready model, LoRA, and training tables.
+            JSON-ready model and training tables, and the LoRA table for LoRA runs.
         """
-        return {
-            "model": {name: getattr(self.model, name) for name in MODEL_KEYS},
-            "lora": asdict(self.lora),
-            "training": asdict(self.training),
+        tables: dict[str, dict[str, object]] = {
+            "model": {name: getattr(self.model, name) for name in MODEL_KEYS}
         }
+        if self.training.method == "lora":
+            tables["lora"] = asdict(self.lora)
+        tables["training"] = asdict(self.training)
+        return tables
 
 
 def load_training_config(path: str | Path) -> TrainingConfig:
     """Load a strict TOML training configuration without accessing models or datasets.
 
-    The file contains required [model] and [training] tables and an optional [lora] table.
-    The [model] table accepts only checkpoint selection keys shared with inference.
+    The file contains required [model] and [training] tables. The optional [lora] table
+    is accepted only for method lora, the default when [training] omits method. The
+    [model] table accepts only checkpoint selection keys shared with inference.
 
     Args:
         path: Training configuration file.
@@ -278,6 +293,10 @@ def load_training_config(path: str | Path) -> TrainingConfig:
         raise ValueError(
             f"Invalid training configuration {path}: unsupported [model] keys "
             f"{sorted(unknown_model_keys)}; allowed: {', '.join(MODEL_KEYS)}"
+        )
+    if "lora" in values and values["training"].get("method") == "full":
+        raise ValueError(
+            f"Invalid training configuration {path}: [lora] applies only to method lora"
         )
     lora = dict(values.get("lora", {}))
     if isinstance(lora.get("target_modules"), list):
