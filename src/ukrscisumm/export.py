@@ -12,6 +12,7 @@ import polars as pl
 from ukrscisumm.gold import select_documents
 from ukrscisumm.licenses import FLAGS
 from ukrscisumm.pipeline import Layers, load_diagnostics
+from ukrscisumm.platinum import PARQUET_ROW_GROUP_ROWS
 from ukrscisumm.settings import CONFIG_PATH, REPOSITORY_ROOT
 from ukrscisumm.storage import save_json
 
@@ -171,24 +172,33 @@ def attach_licenses(
     )
 
 
-def add_analytics(examples: pl.DataFrame) -> pl.DataFrame:
-    """Add lengths and extractive overlap, computed from the texts, to the examples.
+def text_analytics(path: Path) -> pl.DataFrame:
+    """Compute lengths and extractive overlap from the texts of the aligned examples, reading only
+    the text columns, so the texts leave memory once it returns.
 
     Args:
-        examples: Examples with source_text and target_text.
+        path: platinum/alignments/examples.parquet.
 
     Returns:
-        The examples with source and target words and characters, extractive coverage and density.
+        example_id with source and target words and characters, extractive coverage and density.
     """
+    texts = pl.read_parquet(path, columns=["example_id", *TEXT_COLUMNS])
     overlaps = [
-        extractive_overlap(row["source_text"], row["target_text"])
-        for row in examples.select(*TEXT_COLUMNS).iter_rows(named=True)
+        extractive_overlap(source, target)
+        for source, target in texts.select(*TEXT_COLUMNS).iter_rows()
     ]
-    return examples.with_columns(
-        source_words=pl.col("source_text").str.split(" ").list.len().cast(pl.Int64),
-        target_words=pl.col("target_text").str.split(" ").list.len().cast(pl.Int64),
-        source_chars=pl.col("source_text").str.len_chars().cast(pl.Int64),
-        target_chars=pl.col("target_text").str.len_chars().cast(pl.Int64),
+    return texts.select(
+        "example_id",
+        *(
+            (pl.col(f"{side}_text").str.count_matches(" ", literal=True) + 1)
+            .cast(pl.Int64)
+            .alias(f"{side}_words")
+            for side in ("source", "target")
+        ),
+        *(
+            pl.col(f"{side}_text").str.len_chars().cast(pl.Int64).alias(f"{side}_chars")
+            for side in ("source", "target")
+        ),
         extractive_coverage=pl.Series([c for c, _ in overlaps], dtype=pl.Float64),
         extractive_density=pl.Series([d for _, d in overlaps], dtype=pl.Float64),
     )
@@ -214,6 +224,7 @@ def pair_analytics(
     for task in TASKS:
         if task not in per_task.columns:
             per_task = per_task.with_columns(pl.lit(0, dtype=pl.UInt32).alias(task))
+    per_task = per_task.select("pair_id", *TASKS)
     metadata = examples.group_by("pair_id").agg(
         pl.col("split").first(),
         *(pl.col(name).first() for name in METADATA_COLUMNS + LICENSE_COLUMNS),
@@ -240,20 +251,34 @@ def run_export(root: Path) -> None:
     alignments = pl.read_parquet(layers.platinum / "alignments" / "pairs.parquet")
     pairs = pl.read_parquet(layers.gold / "pairs.parquet")
     splits = pl.read_parquet(layers.gold / "splits.parquet").select("pair_id", "split")
-    examples = pl.read_parquet(layers.platinum / "alignments" / "examples.parquet")
+    examples_path = layers.platinum / "alignments" / "examples.parquet"
+    examples = pl.scan_parquet(examples_path).drop(*TEXT_COLUMNS).collect()
     licenses = pl.read_parquet(layers.platinum / "licenses.parquet")
-    benchmark = (
+    analytics = (
         attach_metadata(examples, pairs, documents)
         .join(attach_licenses(examples, pairs, licenses), on="example_id")
         .join(splits, on="pair_id")
+        .join(text_analytics(examples_path), on="example_id", maintain_order="left")
     )
-    benchmark = add_analytics(benchmark)
-    analytics = benchmark.drop(*TEXT_COLUMNS)
     (layers.platinum / "benchmark").mkdir(parents=True, exist_ok=True)
     (layers.platinum / "analytics").mkdir(parents=True, exist_ok=True)
-    benchmark.write_parquet(layers.platinum / "benchmark" / "examples.parquet")
     analytics.write_parquet(layers.platinum / "analytics" / "examples.parquet")
-    pair_analytics(pairs, benchmark, alignments).write_parquet(
+    aligned_columns = pl.scan_parquet(examples_path).collect_schema().names()
+    added_columns = [name for name in analytics.columns if name not in aligned_columns]
+    (
+        analytics.lazy()
+        .join(
+            pl.scan_parquet(examples_path, low_memory=True).select("example_id", *TEXT_COLUMNS),
+            on="example_id",
+            maintain_order="left",
+        )
+        .select(*aligned_columns, *added_columns)
+        .sink_parquet(
+            layers.platinum / "benchmark" / "examples.parquet",
+            row_group_size=PARQUET_ROW_GROUP_ROWS,
+        )
+    )
+    pair_analytics(pairs, analytics, alignments).write_parquet(
         layers.platinum / "analytics" / "pairs.parquet"
     )
     poppler = sorted(
@@ -265,7 +290,7 @@ def run_export(root: Path) -> None:
     if len(poppler) > 1:
         logger.warning("documents were extracted with several poppler versions: %s", poppler)
     counts = (
-        benchmark.group_by("split", "task", "dissertation_license_id", "autoreferat_license_id")
+        analytics.group_by("split", "task", "dissertation_license_id", "autoreferat_license_id")
         .len()
         .sort("split", "task", "dissertation_license_id", "autoreferat_license_id")
     )
@@ -276,7 +301,7 @@ def run_export(root: Path) -> None:
         "catalog_revision": file_digest(layers.silver / "_catalog.parquet"),
         "pairs_revision": file_digest(layers.gold / "pairs.parquet"),
         "poppler_versions": poppler,
-        "examples": benchmark.height,
+        "examples": analytics.height,
         "pairs": alignments.height,
         "counts": [
             {
@@ -290,4 +315,4 @@ def run_export(root: Path) -> None:
         ],
     }
     save_json(layers.platinum / "benchmark" / "manifest.json", manifest)
-    logger.info("export: %d examples from %d pairs", benchmark.height, alignments.height)
+    logger.info("export: %d examples from %d pairs", analytics.height, alignments.height)

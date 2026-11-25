@@ -1,12 +1,17 @@
-import polars as pl
+from pathlib import Path
 
+import polars as pl
+import pytest
+
+from ukrscisumm import platinum
 from ukrscisumm.document import Document
-from ukrscisumm.export import extractive_overlap, run_export
+from ukrscisumm.export import extractive_overlap, run_export, text_analytics
 from ukrscisumm.licenses import run_licenses
 from ukrscisumm.matching import run_gold
 from ukrscisumm.models import Autoreferat, Dissertation
 from ukrscisumm.pipeline import Layers
 from ukrscisumm.platinum import (
+    EXAMPLE_SCHEMA,
     align_pair,
     candidate_examples,
     debris_counts,
@@ -194,3 +199,44 @@ def test_the_export_has_text_only_in_the_benchmark_and_splits_match_gold(
     assert not benchmark["allows_redistribution"].any()
     assert sum(c["examples"] for c in manifest["counts"]) == benchmark.height
     assert {"dissertation_license_id", "autoreferat_license_id"} <= set(manifest["counts"][0])
+
+
+def test_aligning_in_chunks_writes_the_examples_of_every_pair_in_order(
+    layers: Layers, gold_catalog: pl.DataFrame, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layers.silver.mkdir(parents=True, exist_ok=True)
+    gold_catalog.write_parquet(layers.silver / "_catalog.parquet")
+    run_gold(layers.root)
+    monkeypatch.setattr(platinum, "ALIGN_CHUNK_PAIRS", 1)
+    run_align(layers.root)
+    accepted = pl.read_parquet(layers.gold / "pairs.parquet").filter(
+        pl.col("decision") == "accepted"
+    )
+    expected = [
+        example
+        for pair in accepted.iter_rows(named=True)
+        for example in align_pair(layers, pair)[0]
+    ]
+    written = pl.read_parquet(layers.platinum / "alignments" / "examples.parquet")
+    assert accepted.height > 1
+    assert written.equals(pl.DataFrame(expected, schema=EXAMPLE_SCHEMA))
+    assert not [path for path in (layers.platinum / "alignments").iterdir() if path.is_dir()]
+
+
+def test_text_analytics_counts_words_as_space_separated_pieces(tmp_path: Path) -> None:
+    path = tmp_path / "examples.parquet"
+    pl.DataFrame(
+        {
+            "example_id": ["e-1", "e-2"],
+            "source_text": ["метод дав  результат", "один"],
+            "target_text": ["метод дав", ""],
+        }
+    ).write_parquet(path)
+    measures = text_analytics(path)
+    texts = pl.read_parquet(path)
+    assert measures["source_words"].to_list() == (
+        texts["source_text"].str.split(" ").list.len().to_list()
+    )
+    assert measures["target_words"].to_list() == [2, 1]
+    assert measures["target_chars"].to_list() == [9, 0]
+    assert measures["extractive_coverage"].to_list() == [1.0, None]

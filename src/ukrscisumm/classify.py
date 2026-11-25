@@ -9,7 +9,7 @@ from typing import Any
 
 import polars as pl
 
-from ukrscisumm.fetch import safe_name
+from ukrscisumm.fetch import is_pdf, safe_name
 from ukrscisumm.glyphs import fix_glyphs, fix_latin_i, is_broken
 from ukrscisumm.models import DocumentRecord, FileRole, Receipt, RoleSignals
 from ukrscisumm.pdf import page_count, pdftotext
@@ -305,18 +305,6 @@ def read_bronze_items(layers: Layers) -> list[BronzeItem]:
         )
         for item in items
     ]
-
-
-def is_pdf(name: str) -> bool:
-    """Check whether a bronze file is a PDF by its extension.
-
-    Args:
-        name: File name.
-
-    Returns:
-        Whether it ends in .pdf, ignoring case.
-    """
-    return Path(name).suffix.lower() == ".pdf"
 
 
 def read_authors(layers: Layers, item: str) -> tuple[str, ...]:

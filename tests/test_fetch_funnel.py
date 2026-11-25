@@ -52,7 +52,7 @@ class CannedSession(PoliteSession):
         return response
 
 
-def test_fetch_candidate_uses_api_root_and_uuid(tmp_path: Path) -> None:
+def test_fetch_candidate_uses_api_root_and_uuid_and_downloads_only_pdfs(tmp_path: Path) -> None:
     api = "https://api-ir.dpu.edu.ua/server/api"
     item = {
         "uuid": "u1",
@@ -67,6 +67,10 @@ def test_fetch_candidate_uses_api_root_and_uuid(tmp_path: Path) -> None:
         "checkSum": {"value": "5c5c0d6a7d9d5ac0b3b8b2e0b3cd2d22"},
         "_links": {"content": {"href": f"{api}/core/bitstreams/b1/content"}},
     }
+    others = [
+        {"name": name, "_links": {"content": {"href": f"{api}/core/bitstreams/{name}/content"}}}
+        for name in ("defense.mp4", "data.zip")
+    ]
     session = CannedSession(
         {
             f"{api}/core/items/u1": item,
@@ -78,7 +82,7 @@ def test_fetch_candidate_uses_api_root_and_uuid(tmp_path: Path) -> None:
                     ]
                 }
             },
-            f"{api}/bs": {"_embedded": {"bitstreams": [bitstream]}},
+            f"{api}/bs": {"_embedded": {"bitstreams": [bitstream, *others]}},
             f"{api}/core/bitstreams/b1/content": b"%PDF-1.4",
         }
     )
@@ -88,6 +92,9 @@ def test_fetch_candidate_uses_api_root_and_uuid(tmp_path: Path) -> None:
     assert (receipt.api_base, receipt.handle, receipt.item_uuid) == (api, "123/45", "u1")
     assert receipt.handle_url == "https://hdl.handle.net/123/45"
     assert (folder / "dis.pdf").read_bytes() == b"%PDF-1.4"
+    assert [file.name for file in receipt.files] == ["dis.pdf"]
+    assert not (folder / "defense.mp4").exists() and not (folder / "data.zip").exists()
+    assert len(json.loads((folder / "bitstreams.json").read_text())) == 3
     assert Receipt.model_validate_json((folder / "receipt.json").read_text()) == receipt
     assert fetch_candidate(session, api, "u1", "123/45", tmp_path) is None
 

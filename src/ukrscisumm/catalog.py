@@ -7,7 +7,8 @@ from urllib.parse import urlparse
 
 import polars as pl
 
-from ukrscisumm.classify import is_pdf, read_bronze_items
+from ukrscisumm.classify import read_bronze_items
+from ukrscisumm.fetch import is_pdf
 from ukrscisumm.models import (
     DocumentCheck,
     DocumentMeta,

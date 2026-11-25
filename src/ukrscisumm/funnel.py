@@ -120,7 +120,11 @@ def gold_funnel(layers: Layers, catalog: pl.DataFrame) -> dict[str, Any]:
         .agg(unmatched=pl.len())
     )
     examples_path = layers.platinum / "alignments" / "examples.parquet"
-    examples = pl.read_parquet(examples_path) if examples_path.exists() else None
+    examples = (
+        pl.read_parquet(examples_path, columns=["pair_id", "task"])
+        if examples_path.exists()
+        else None
+    )
     per_repository = pair_rows.join(unmatched_rows, on="repository", how="full", coalesce=True)
     counts: dict[str, Any] = {
         "edges": pl.scan_parquet(layers.gold / "edges.parquet").select(pl.len()).collect().item(),

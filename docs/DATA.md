@@ -158,8 +158,8 @@ Each item goes to `bronze/{repo}-{handle_suffix}/` as is:
 - `item.json`: raw item response (all metadata, every field a list)
 - `collection.json`: raw owning collection, whose name holds the council, e.g. «Д 64.051.13 (...)»
 - `bitstreams.json`: raw list of files in the ORIGINAL bundle
-- the original files, unchanged
-- `receipt.json`: what was fetched, from where, when, SHA-256 of each file and whether its MD5 matches the repository checksum
+- the original PDFs, unchanged; other files, such as videos and archives, are listed in `bitstreams.json` but not downloaded
+- `receipt.json`: what was fetched, from where, when, SHA-256 of each downloaded file and whether its MD5 matches the repository checksum
 
 An item counts as fetched only once `receipt.json` is written, so an interrupted run is simply restarted: finished items are skipped and a half-done one is refetched. Requests pause `pause_seconds` and retry transient failures with exponential backoff. A collection of 300 items is about 1500 requests, about an hour; run it in the background:
 

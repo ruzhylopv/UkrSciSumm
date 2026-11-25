@@ -146,6 +146,18 @@ def safe_name(name: str) -> str:
     return re.sub(r'[\\/:*?"<>|]', "_", name).strip() or "file.bin"
 
 
+def is_pdf(name: str) -> bool:
+    """Check whether a file is a PDF by its extension.
+
+    Args:
+        name: File name.
+
+    Returns:
+        Whether it ends in .pdf, ignoring case.
+    """
+    return Path(name).suffix.lower() == ".pdf"
+
+
 def hal_list(
     session: PoliteSession, href: str, key: str, params: dict[str, str] | None = None
 ) -> Iterator[dict[str, Any]]:
@@ -209,7 +221,8 @@ def fetch_record(
     folder: Path,
 ) -> Receipt:
     """Save a DSpace item into a bronze folder as is: item.json, collection.json,
-    bitstreams.json, the original files and, last, receipt.json.
+    bitstreams.json with every original bitstream, the original PDFs and, last, receipt.json.
+    Other files, such as videos and archives, are listed but not downloaded.
 
     Args:
         session: HTTP session.
@@ -237,7 +250,11 @@ def fetch_record(
         for bitstream in hal_list(session, bundle["_links"]["bitstreams"]["href"], "bitstreams")
     ]
     save_json(folder / "bitstreams.json", bitstreams)
-    files = [download_bitstream(session, bitstream, folder) for bitstream in bitstreams]
+    files = [
+        download_bitstream(session, bitstream, folder)
+        for bitstream in bitstreams
+        if is_pdf(safe_name(bitstream["name"]))
+    ]
     receipt = Receipt(
         given_url=given_url,
         handle_url=handle_url,

@@ -3,8 +3,8 @@ import logging
 import re
 from collections import Counter
 from dataclasses import dataclass
-from functools import cache
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import polars as pl
@@ -239,6 +239,8 @@ WORD = re.compile(r"[^\W\d_]{4,}")
 NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 SHORT_LINE_LETTERS = re.compile(r"[^\W\d_]{3,}")
 ANNOTATION_LANGUAGE = "uk"
+ALIGN_CHUNK_PAIRS = 100
+PARQUET_ROW_GROUP_ROWS = 1000
 EXAMPLE_SCHEMA = {
     "example_id": pl.String,
     "pair_id": pl.String,
@@ -284,10 +286,9 @@ class DocumentView:
     page_languages: tuple[str | None, ...]
 
 
-@cache
 def read_view(layers: Layers, doc_id: str) -> DocumentView:
-    """Read a document's clean text once per document, with the paragraph starts and the page
-    languages silver recorded.
+    """Read a document's clean text with the paragraph starts and the page languages silver
+    recorded.
 
     Args:
         layers: Data layers.
@@ -553,26 +554,22 @@ def candidate_examples(
 
 
 def build_example(
-    layers: Layers,
     pair_id: str,
-    dissertation_id: str,
-    autoreferat_id: str,
+    source_view: DocumentView,
+    target_view: DocumentView,
     candidate: dict[str, Any],
 ) -> dict[str, Any]:
     """Serialize and measure one example.
 
     Args:
-        layers: Data layers.
         pair_id: Pair id.
-        dissertation_id: Document id of the dissertation.
-        autoreferat_id: Document id of the autoreferat.
+        source_view: The dissertation.
+        target_view: The autoreferat.
         candidate: Spans from candidate_examples.
 
     Returns:
         The example row of EXAMPLE_SCHEMA.
     """
-    source_view = read_view(layers, dissertation_id)
-    target_view = read_view(layers, autoreferat_id)
     (source_start, source_end), (target_start, target_end) = (
         candidate["source"],
         candidate["target"],
@@ -653,12 +650,13 @@ def align_pair(
     folders = layers.documents / dissertation_id, layers.documents / autoreferat_id
     dissertation = Dissertation.model_validate(load_json(folders[0] / "structure.json"))
     autoreferat = Autoreferat.model_validate(load_json(folders[1] / "structure.json"))
-    autoreferat_document = read_view(layers, autoreferat_id).document
-    candidates = candidate_examples(dissertation, autoreferat, autoreferat_document)
+    source_view = read_view(layers, dissertation_id)
+    target_view = read_view(layers, autoreferat_id)
+    candidates = candidate_examples(dissertation, autoreferat, target_view.document)
     dropped: Counter[str] = Counter()
     examples = []
     for candidate in candidates:
-        example = build_example(layers, pair["pair_id"], dissertation_id, autoreferat_id, candidate)
+        example = build_example(pair["pair_id"], source_view, target_view, candidate)
         if is_ukrainian_example(example):
             examples.append(example)
         else:
@@ -690,10 +688,25 @@ def holders_of(catalog: pl.DataFrame) -> dict[str, list[str]]:
     return {row["doc_id"]: [row["owner"], *row["also_in"]] for row in owned.iter_rows(named=True)}
 
 
+def write_examples_part(parts: Path, examples: list[dict[str, Any]]) -> None:
+    """Write a chunk of examples to the next numbered part file.
+
+    Args:
+        parts: Folder of the part files.
+        examples: Example rows of EXAMPLE_SCHEMA.
+    """
+    number = sum(1 for _ in parts.glob("*.parquet"))
+    pl.DataFrame(examples, schema=EXAMPLE_SCHEMA).write_parquet(parts / f"{number:05d}.parquet")
+
+
 def run_align(root: Path) -> None:
     """Platinum step 1: align every accepted pair into examples and write
     platinum/alignments/examples.parquet and pairs.parquet, the pair list the license step
     reads, and _mismatch.md for pairs whose chapter summaries do not match their chapters.
+
+    The examples of every ALIGN_CHUNK_PAIRS pairs are written to a part file as they are built and
+    the parts are streamed into examples.parquet at the end, so memory holds the texts of one
+    chunk only.
 
     Args:
         root: Data root.
@@ -701,38 +714,49 @@ def run_align(root: Path) -> None:
     layers = Layers(root)
     pairs = pl.read_parquet(layers.gold / "pairs.parquet").filter(pl.col("decision") == "accepted")
     holders = holders_of(pl.read_parquet(layers.silver / "_catalog.parquet"))
-    examples: list[dict[str, Any]] = []
+    folder = layers.platinum / "alignments"
+    folder.mkdir(parents=True, exist_ok=True)
+    chunk: list[dict[str, Any]] = []
+    total = 0
     records: list[dict[str, Any]] = []
     dropped: Counter[str] = Counter()
     mismatches: list[str] = []
-    for pair in pairs.iter_rows(named=True):
-        pair_examples, record, pair_dropped = align_pair(layers, pair)
-        examples += pair_examples
-        dropped += pair_dropped
-        records.append(
-            record
-            | {
-                "dissertation_items": holders[pair["dissertation"]],
-                "autoreferat_items": holders[pair["autoreferat"]],
-            }
+    with TemporaryDirectory(dir=folder) as parts_folder:
+        parts = Path(parts_folder)
+        for index, pair in enumerate(pairs.iter_rows(named=True), 1):
+            pair_examples, record, pair_dropped = align_pair(layers, pair)
+            chunk += pair_examples
+            total += len(pair_examples)
+            dropped += pair_dropped
+            records.append(
+                record
+                | {
+                    "dissertation_items": holders[pair["dissertation"]],
+                    "autoreferat_items": holders[pair["autoreferat"]],
+                }
+            )
+            if not record["is_chapters_match"]:
+                folders = (
+                    layers.documents / pair["dissertation"],
+                    layers.documents / pair["autoreferat"],
+                )
+                report = mismatch_report(
+                    {
+                        "dissertation": folders[0] / "clean.jsonl",
+                        "autoreferat": folders[1] / "clean.jsonl",
+                    },
+                    Dissertation.model_validate(load_json(folders[0] / "structure.json")),
+                    Autoreferat.model_validate(load_json(folders[1] / "structure.json")),
+                )
+                mismatches += mismatch_section(pair["pair_id"], report)
+            if index % ALIGN_CHUNK_PAIRS == 0:
+                write_examples_part(parts, chunk)
+                chunk = []
+                logger.info("align: %d of %d pairs, %d examples", index, pairs.height, total)
+        write_examples_part(parts, chunk)
+        pl.scan_parquet(sorted(parts.glob("*.parquet")), low_memory=True).sink_parquet(
+            folder / "examples.parquet", row_group_size=PARQUET_ROW_GROUP_ROWS
         )
-        if not record["is_chapters_match"]:
-            folders = (
-                layers.documents / pair["dissertation"],
-                layers.documents / pair["autoreferat"],
-            )
-            report = mismatch_report(
-                {
-                    "dissertation": folders[0] / "clean.jsonl",
-                    "autoreferat": folders[1] / "clean.jsonl",
-                },
-                Dissertation.model_validate(load_json(folders[0] / "structure.json")),
-                Autoreferat.model_validate(load_json(folders[1] / "structure.json")),
-            )
-            mismatches += mismatch_section(pair["pair_id"], report)
-    folder = layers.platinum / "alignments"
-    folder.mkdir(parents=True, exist_ok=True)
-    pl.DataFrame(examples, schema=EXAMPLE_SCHEMA).write_parquet(folder / "examples.parquet")
     pl.DataFrame(
         records,
         schema={
@@ -751,9 +775,4 @@ def run_align(root: Path) -> None:
         folder / "_mismatch.md",
         "\n".join(["# Chapter and summary mismatches", "", *mismatches]) + "\n",
     )
-    logger.info(
-        "align: %d examples from %d pairs, dropped %s",
-        len(examples),
-        len(records),
-        dict(dropped),
-    )
+    logger.info("align: %d examples from %d pairs, dropped %s", total, len(records), dict(dropped))
