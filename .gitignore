@@ -221,10 +221,7 @@ __marimo__/
 
 
 
-data/bronze/
-data/silver/
-data/gold/benchmark/
-data/quarantine/
+.data
 *.pdf
 
 .DS_Store

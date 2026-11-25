@@ -246,21 +246,41 @@ class Class(object):
 
 ## Tooling and Verification
 
-| Purpose                      | Tool                   |
-| ---------------------------- | ---------------------- |
-| Dependencies and environment | uv                     |
-| Configuration and secrets    | decouple               |
-| Formatting                   | Black                  |
-| Import sorting               | isort                  |
-| Linting                      | flake8                 |
-| Static type checking         | ty                     |
-| Tests                        | pytest                 |
-| Git hooks                    | pre-commit             |
-| Interactive notebooks        | JupyterLab             |
-| Tabular data                 | polars                 |
-| Plotting                     | plotly, plotly-express |
+| Purpose                      | Tool                             |
+| ---------------------------- | -------------------------------- |
+| Dependencies and environment | uv                               |
+| Configuration and secrets    | decouple                         |
+| Formatting                   | Black                            |
+| Import sorting               | isort                            |
+| Linting                      | flake8                           |
+| Static type checking         | ty                               |
+| Tests                        | pytest                           |
+| Git hooks                    | pre-commit                       |
+| Interactive notebooks        | JupyterLab                       |
+| Tabular data                 | polars                           |
+| Plotting                     | plotly, plotly-express           |
+| Command line interfaces      | typer                            |
+| Data models and validation   | pydantic                         |
+| HTTP                         | requests                         |
+| PDF text and page counts     | poppler (`pdftotext`, `pdfinfo`) |
 
 Use the existing configuration instead of introducing alternative tooling.
+
+### Library Usage
+
+01. **typer**: expose runnable code as commands of the project CLI (`src/ukrscisumm/cli.py`, `uv run ukrscisumm --help`) instead of standalone scripts with `argparse`. Keep commands thin: they parse options and call functions in the package. Declare options with `Annotated[..., typer.Option(help=...)]`.
+
+02. **pydantic**: model data that our code reads back and depends on: configuration (`settings.py`), receipts, roles, metadata fields, document structure, gate results (`models.py`). Validate external input at the boundary with `Model.model_validate`. Do not model dynamic third party payloads whose fields the code does not rely on, such as raw DSpace item, collection or bitstream JSON or per-step diagnostics: keep them as `dict[str, Any]` and read only the keys the code needs. Prefer plain functions over methods on models.
+
+03. **requests**: make HTTP calls through `ukrscisumm.fetch.PoliteSession`, which pauses between requests, sets the timeout and User-Agent, retries connection errors, 429 and 5xx with exponential backoff (`urllib3.util.Retry` mounted on an `HTTPAdapter`, honouring `Retry-After`) and raises on HTTP errors. Do not add another HTTP or retry library.
+
+04. **poppler**: extract PDF text with `ukrscisumm.pdf.pdftotext` and count pages with `ukrscisumm.pdf.page_count`. Do not use pymupdf or other PDF libraries; the cleaning heuristics are tuned to `pdftotext -layout` output.
+
+05. **polars**: use it for tables built across documents, such as the funnel report, not for per-document parsing.
+
+06. **Configuration**: pipeline thresholds and fetcher options live in `config/pipeline.toml`, loaded once through `ukrscisumm.settings.load_settings()` into pydantic models. Environment settings (`UKRSCISUMM_DATA_ROOT`, `UKRSCISUMM_CONFIG`) are read with `decouple`.
+
+07. **Pipeline steps**: run a bronze -> silver step over documents with `ukrscisumm.pipeline.run_step`, raising `DocumentRejected(reason, details)` to quarantine a document. New steps follow `src/ukrscisumm/README.md`.
 
 After relevant Python changes, run:
 
@@ -270,7 +290,7 @@ uv run isort --check-only .
 
 uv run black --check .
 
-uv run flake8 src/ scripts/ tests/ app/
+uv run flake8 src/ tests/
 
 uv run ty check
 

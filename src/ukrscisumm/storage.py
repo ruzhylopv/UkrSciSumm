@@ -1,42 +1,119 @@
-"""JSON files and page-per-line JSONL files ({"page": 1, "text": ...})."""
-import json, os
+import json
 from itertools import islice
+from pathlib import Path
+from typing import Any
+
+from pydantic_core import to_jsonable_python
+
+PAGE_JOIN = "\n"
 
 
-def load(path):
-    with open(path, encoding='utf-8') as f:
-        return json.load(f)
+def load_json(path: Path) -> Any:
+    """Read a JSON file.
+
+    Args:
+        path: JSON file.
+
+    Returns:
+        The parsed content.
+    """
+    with path.open(encoding="utf-8") as file:
+        return json.load(file)
 
 
-def save(path, obj):
-    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
-    with open(path, 'w', encoding='utf-8') as f:
-        json.dump(obj, f, ensure_ascii=False, indent=1)
+def load_json_if_exists(path: Path) -> Any:
+    """Read a JSON file that may be missing.
+
+    Args:
+        path: JSON file.
+
+    Returns:
+        The parsed content, None if the file does not exist.
+    """
+    return load_json(path) if path.exists() else None
 
 
-def write_pages(path, pages):
-    """pages: list of page texts; page numbers start at 1 and match the PDF."""
-    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
-    with open(path, 'w', encoding='utf-8') as f:
-        for n, text in enumerate(pages, 1):
-            f.write(json.dumps({'page': n, 'text': text}, ensure_ascii=False) + '\n')
+def save_json(path: Path, data: Any) -> None:
+    """Write data as indented UTF-8 JSON, creating parent folders; pydantic models are dumped.
+
+    Args:
+        path: Target file.
+        data: JSON-serializable data, possibly holding pydantic models.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as file:
+        json.dump(data, file, ensure_ascii=False, indent=1, default=to_jsonable_python)
 
 
-def read_pages(path, limit=None):
-    """[{"page": n, "text": ...}, ...], optionally only the first `limit` pages; [] if the file is missing."""
-    if not os.path.exists(path): return []
-    with open(path, encoding='utf-8') as f:
-        return [json.loads(l) for l in islice(f, limit)]
+def write_text(path: Path, text: str) -> None:
+    """Write a UTF-8 text file, creating parent folders.
+
+    Args:
+        path: Target file.
+        text: File content.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
 
 
-PAGE_JOIN = '\n'
+def write_pages(path: Path, pages: list[str]) -> None:
+    """Write page texts as JSONL, one {"page": n, "text": ...} line per page, numbered from 1.
+
+    Args:
+        path: Target file.
+        pages: Page texts in PDF order.
+    """
+    lines = [
+        json.dumps({"page": n, "text": text}, ensure_ascii=False) for n, text in enumerate(pages, 1)
+    ]
+    write_text(path, "".join(f"{line}\n" for line in lines))
 
 
-def read_text(path):
-    """The whole document as one string: page texts joined with PAGE_JOIN. Returns (text, starts), where starts[n - 1]
-    is the offset of page n. Character offsets in dissertation.json / autoreferat.json point into this string."""
-    pages = [p['text'] for p in read_pages(path)]
-    starts, pos = [], 0
-    for t in pages:
-        starts.append(pos); pos += len(t) + len(PAGE_JOIN)
+def read_pages(path: Path, limit: int | None = None) -> list[dict[str, Any]]:
+    """Read a page-per-line JSONL file.
+
+    Args:
+        path: JSONL file written by write_pages.
+        limit: Read only this many first pages.
+
+    Returns:
+        [{"page": n, "text": ...}, ...], empty if the file is missing.
+    """
+    if not path.exists():
+        return []
+    with path.open(encoding="utf-8") as file:
+        return [json.loads(line) for line in islice(file, limit)]
+
+
+def read_text(path: Path) -> tuple[str, list[int]]:
+    """Read a whole document as one string; structure offsets point into this string.
+
+    Args:
+        path: JSONL file written by write_pages.
+
+    Returns:
+        The page texts joined with PAGE_JOIN, and the offset of every page (page n at n - 1).
+    """
+    pages = [page["text"] for page in read_pages(path)]
+    starts, position = [], 0
+    for text in pages:
+        starts.append(position)
+        position += len(text) + len(PAGE_JOIN)
     return PAGE_JOIN.join(pages), starts
+
+
+def markdown_table(header: list[str], rows: list[list[Any]]) -> list[str]:
+    """Render rows as the lines of a Markdown table.
+
+    Args:
+        header: Column names.
+        rows: Cell values, one list per row.
+
+    Returns:
+        Table lines: header, separator and one line per row.
+    """
+    return [
+        "| " + " | ".join(header) + " |",
+        "|" + "---|" * len(header),
+        *("| " + " | ".join(map(str, row)) + " |" for row in rows),
+    ]

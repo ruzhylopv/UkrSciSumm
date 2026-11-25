@@ -180,7 +180,7 @@ def load_section(
     Returns:
         The section with local blocks and original PDF positions.
     """
-    text, page_starts = read_text(pages_path)
+    text, page_starts = read_text(Path(pages_path))
     if (
         type(start) is not int
         or type(end) is not int
