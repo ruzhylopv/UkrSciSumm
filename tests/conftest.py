@@ -1,3 +1,4 @@
+import socket
 from pathlib import Path
 
 import pytest
@@ -65,3 +66,16 @@ def dissertation_document(layers: Layers, silver_document: str) -> Document:
 def autoreferat_document(layers: Layers, silver_document: str) -> Document:
     """The synthetic autoreferat as a Document."""
     return Document(layers.silver / silver_document / "autoreferat.clean.jsonl")
+
+
+@pytest.fixture(autouse=True)
+def reject_network_access(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail ordinary tests if any code attempts an outbound network connection."""
+
+    def reject_connection(*arguments: object, **options: object) -> None:
+        raise AssertionError(
+            "Unit tests must not access the network or download model artifacts"
+        )
+
+    monkeypatch.setattr(socket.socket, "connect", reject_connection)
+    monkeypatch.setattr(socket, "create_connection", reject_connection)
