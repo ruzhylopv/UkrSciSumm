@@ -33,30 +33,35 @@ class Layers:
     """Folders of the data layers under one root.
 
     Attributes:
-        root: Data root holding stone/, bronze/, silver/, gold/, platinum/, licenses/ and
-            quarantine/.
+        root: Data root holding bronze/, silver/, gold/ and quarantine/.
     """
 
     root: Path
 
     @property
-    def stone(self) -> Path:
-        """Metadata of every repository item, one folder per repository, no files."""
-        return self.root / "stone"
-
-    @property
     def bronze(self) -> Path:
-        """Raw API responses and original files, one folder per repository item."""
+        """Raw data as fetched: one folder per repository item with its API responses and
+        original files, and the folders starting with «_» below."""
         return self.root / "bronze"
 
     @property
+    def metadata(self) -> Path:
+        """Harvested metadata of every repository item, one folder per repository, no files."""
+        return self.bronze / "_metadata"
+
+    @property
     def prefilter(self) -> Path:
-        """Catalog of stone items with their signals and the report of bronze step 1."""
+        """Catalog of harvested items with their signals and the prefilter report."""
         return self.bronze / "_prefilter"
 
     @property
+    def licenses(self) -> Path:
+        """Raw license bundles and bitstreams of the items behind aligned pairs."""
+        return self.bronze / "_licenses"
+
+    @property
     def silver(self) -> Path:
-        """Extracted text and structure of the documents still in the pipeline."""
+        """Cleaned and joined records: documents, their catalog, pairs and alignments."""
         return self.root / "silver"
 
     @property
@@ -65,29 +70,29 @@ class Layers:
         return self.silver / "documents"
 
     @property
-    def gold(self) -> Path:
+    def stages(self) -> Path:
+        """Outcome of every document per step, read by the funnel report."""
+        return self.silver / "_stages"
+
+    @property
+    def pairs(self) -> Path:
         """Candidate edges, accepted pairs, unmatched documents and splits."""
+        return self.silver / "pairs"
+
+    @property
+    def alignments(self) -> Path:
+        """Aligned examples with their source and target text, and the aligned pair list."""
+        return self.silver / "alignments"
+
+    @property
+    def gold(self) -> Path:
+        """The benchmark and its analytics without source text."""
         return self.root / "gold"
-
-    @property
-    def platinum(self) -> Path:
-        """Aligned examples of the benchmark and analytics without source text."""
-        return self.root / "platinum"
-
-    @property
-    def licenses(self) -> Path:
-        """Raw license bundles and bitstreams of the items behind aligned pairs."""
-        return self.root / "licenses"
 
     @property
     def quarantine(self) -> Path:
         """One JSON file per rejected document, with the stage and the reason."""
         return self.root / "quarantine"
-
-    @property
-    def stages(self) -> Path:
-        """Outcome of every document per step, read by the funnel report."""
-        return self.silver / "_stages"
 
 
 class DocumentRejected(Exception):

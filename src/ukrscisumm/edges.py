@@ -71,8 +71,8 @@ class Content:
 
 
 def select_documents(catalog: pl.DataFrame) -> pl.DataFrame:
-    """Choose the documents gold pairs: dissertations and autoreferats that passed the identity
-    check, one row per document, held by its owner.
+    """Choose the documents the pair step pairs: dissertations and autoreferats that passed the
+    identity check, one row per document, held by its owner.
 
     Args:
         catalog: The silver catalog.
@@ -475,7 +475,7 @@ def score_edges(edges: pl.DataFrame) -> pl.DataFrame:
 
 def build_edges(layers: Layers, documents: pl.DataFrame) -> pl.DataFrame:
     """Block, featurize and score the candidate edges of the documents and write
-    gold/edges.parquet.
+    silver/pairs/edges.parquet.
 
     Args:
         layers: Data layers.
@@ -486,14 +486,14 @@ def build_edges(layers: Layers, documents: pl.DataFrame) -> pl.DataFrame:
     """
     candidates = build_candidates(documents)
     edges = score_edges(edge_features(layers, documents, candidates))
-    layers.gold.mkdir(parents=True, exist_ok=True)
-    edges.write_parquet(layers.gold / "edges.parquet")
-    logger.info("gold: %d edges between %d documents", edges.height, documents.height)
+    layers.pairs.mkdir(parents=True, exist_ok=True)
+    edges.write_parquet(layers.pairs / "edges.parquet")
+    logger.info("pair: %d edges between %d documents", edges.height, documents.height)
     return edges
 
 
 def load_documents(root: Path) -> pl.DataFrame:
-    """Read the silver catalog and select the documents gold pairs.
+    """Read the silver catalog and select the documents the pair step pairs.
 
     Args:
         root: Data root.

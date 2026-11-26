@@ -579,7 +579,7 @@ def build_example(
     source_debris = debris_counts(source_view, source_start, source_end)
     target_debris = debris_counts(target_view, target_start, target_end)
     measures = measure_example(source, target)
-    minimum = load_settings().platinum.min_alignment_similarity
+    minimum = load_settings().align.min_alignment_similarity
     similarity = measures["lexical_similarity"]
     warnings = ["low_similarity"] if similarity is not None and similarity < minimum else []
     digest = hashlib.sha256(
@@ -640,7 +640,7 @@ def align_pair(
 
     Args:
         layers: Data layers.
-        pair: Row of gold/pairs.parquet.
+        pair: Row of silver/pairs/pairs.parquet.
 
     Returns:
         The kept examples, the pair record (chapter numbers, summary numbers, whether they match,
@@ -700,8 +700,8 @@ def write_examples_part(parts: Path, examples: list[dict[str, Any]]) -> None:
 
 
 def run_align(root: Path) -> None:
-    """Platinum step 1: align every accepted pair into examples and write
-    platinum/alignments/examples.parquet and pairs.parquet, the pair list the license step
+    """Silver step 8: align every accepted pair into examples and write
+    silver/alignments/examples.parquet and pairs.parquet, the pair list the license step
     reads, and _mismatch.md for pairs whose chapter summaries do not match their chapters.
 
     The examples of every ALIGN_CHUNK_PAIRS pairs are written to a part file as they are built and
@@ -712,9 +712,9 @@ def run_align(root: Path) -> None:
         root: Data root.
     """
     layers = Layers(root)
-    pairs = pl.read_parquet(layers.gold / "pairs.parquet").filter(pl.col("decision") == "accepted")
+    pairs = pl.read_parquet(layers.pairs / "pairs.parquet").filter(pl.col("decision") == "accepted")
     holders = holders_of(pl.read_parquet(layers.silver / "_catalog.parquet"))
-    folder = layers.platinum / "alignments"
+    folder = layers.alignments
     folder.mkdir(parents=True, exist_ok=True)
     chunk: list[dict[str, Any]] = []
     total = 0

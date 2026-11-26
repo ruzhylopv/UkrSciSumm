@@ -147,13 +147,13 @@ def test_funnel_counts_items_files_and_documents_per_repository() -> None:
         catalog_row(b, "b-1", "d-3", role="autoreferat", is_owner=False),
     ]
     catalog = pl.DataFrame(rows, schema_overrides={"flagged": pl.List(pl.String)})
-    stone = pl.DataFrame(
-        {"repository": [a], "stone_items": [100], "candidates": [5]},
-        schema={"repository": pl.String, "stone_items": pl.UInt32, "candidates": pl.UInt32},
+    harvested = pl.DataFrame(
+        {"repository": [a], "harvested_items": [100], "candidates": [5]},
+        schema={"repository": pl.String, "harvested_items": pl.UInt32, "candidates": pl.UInt32},
     )
-    funnel = repository_funnel(catalog, stone).to_dicts()
+    funnel = repository_funnel(catalog, harvested).to_dicts()
     first, second = funnel
-    assert (first["stone_items"], first["candidates"], first["bronze_items"]) == (100, 5, 3)
+    assert (first["harvested_items"], first["candidates"], first["bronze_items"]) == (100, 5, 3)
     assert (first["items_without_files"], first["files"], first["pdfs"]) == (1, 4, 4)
     assert (first["documents"], first["dissertation"], first["autoreferat"]) == (4, 1, 2)
     assert (first["review"], first["ok"], first["quarantined"], first["flagged"]) == (1, 2, 1, 0)

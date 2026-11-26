@@ -104,13 +104,14 @@ def build_splits(
 
 
 def write_splits(layers: Layers, splits: pl.DataFrame) -> None:
-    """Write gold/splits.parquet and log the realized proportions, which are noisy at small size.
+    """Write silver/pairs/splits.parquet and log the realized proportions, which are noisy at
+    small size.
 
     Args:
         layers: Data layers.
         splits: Splits from build_splits.
     """
-    layers.gold.mkdir(parents=True, exist_ok=True)
-    splits.write_parquet(layers.gold / "splits.parquet")
+    layers.pairs.mkdir(parents=True, exist_ok=True)
+    splits.write_parquet(layers.pairs / "splits.parquet")
     counts = dict(splits.group_by("split").len().iter_rows())
     logger.info("splits: %d pairs, %s", splits.height, counts)

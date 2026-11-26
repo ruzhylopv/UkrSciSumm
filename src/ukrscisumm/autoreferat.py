@@ -64,7 +64,7 @@ def stem_value(stems: dict[str, int], word: str, is_full: bool = False) -> int:
 def chapter_markers(document: Document, lo: int, hi: int) -> list[tuple[int, int, str]]:
     """Find where each chapter summary starts: «У першому розділі», «Другий розділ ‒»,
     «У розділі 3». Only the autoreferat's own markers are used; a summary without one is found
-    by platinum, which knows the dissertation's chapter titles.
+    by the align step, which knows the dissertation's chapter titles.
 
     Args:
         document: The autoreferat.

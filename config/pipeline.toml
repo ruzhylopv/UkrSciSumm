@@ -55,5 +55,5 @@ split_seed = 2026
 train_share = 0.8
 validation_share = 0.1
 
-[platinum]
+[align]
 min_alignment_similarity = 0.3

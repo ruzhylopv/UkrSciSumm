@@ -7,7 +7,7 @@ from typing import Any
 import polars as pl
 from pydantic import BaseModel
 
-from ukrscisumm.gold import edge_features, score_edges, select_documents
+from ukrscisumm.edges import edge_features, score_edges, select_documents
 from ukrscisumm.matching import PairOverrides, load_overrides
 from ukrscisumm.pipeline import Layers
 from ukrscisumm.settings import REPOSITORY_ROOT, load_settings
@@ -125,7 +125,7 @@ def calibration_set(
     Args:
         layers: Data layers.
         documents: Documents from select_documents.
-        edges: Scored edges from gold.
+        edges: Scored edges from the pair step.
         overrides: Manual decisions.
 
     Returns:
@@ -230,13 +230,13 @@ def evaluate_witnesses(
     pairs: pl.DataFrame,
     unmatched: pl.DataFrame,
 ) -> list[dict[str, Any]]:
-    """Check every witness case against the gold outputs.
+    """Check every witness case against the outputs of the pair step.
 
     Args:
         witnesses: Cases from the witness config.
         catalog: The silver catalog.
-        pairs: gold/pairs.parquet.
-        unmatched: gold/unmatched.parquet.
+        pairs: silver/pairs/pairs.parquet.
+        unmatched: silver/pairs/unmatched.parquet.
 
     Returns:
         Per witness: case, expectation, is_present (every item is in the data root), is_ok and a
@@ -329,15 +329,15 @@ def run_pairing_eval(root: Path, output: Path) -> None:
     output as metrics.json and report.md.
 
     Args:
-        root: Data root with the gold outputs.
+        root: Data root with the outputs of the pair step.
         output: Folder of the report.
     """
     layers = Layers(root)
     catalog = pl.read_parquet(layers.silver / "_catalog.parquet")
     documents = select_documents(catalog)
-    edges = pl.read_parquet(layers.gold / "edges.parquet")
-    pairs = pl.read_parquet(layers.gold / "pairs.parquet")
-    unmatched = pl.read_parquet(layers.gold / "unmatched.parquet")
+    edges = pl.read_parquet(layers.pairs / "edges.parquet")
+    pairs = pl.read_parquet(layers.pairs / "pairs.parquet")
+    unmatched = pl.read_parquet(layers.pairs / "unmatched.parquet")
     calibration = calibration_set(layers, documents, edges, load_overrides())
     metrics = evaluate_calibration(calibration)
     witnesses = evaluate_witnesses(load_witnesses(), catalog, pairs, unmatched)

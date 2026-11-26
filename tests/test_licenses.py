@@ -232,8 +232,8 @@ def test_only_items_behind_aligned_pairs_are_selected_including_also_in(layers: 
             "autoreferat_items": [["a-3"], ["b-1"]],
         }
     )
-    (layers.platinum / "alignments").mkdir(parents=True)
-    pairs.write_parquet(layers.platinum / "alignments" / "pairs.parquet")
+    (layers.alignments).mkdir(parents=True)
+    pairs.write_parquet(layers.alignments / "pairs.parquet")
     assert items_behind_pairs(layers)["item"].to_list() == ["a-1", "a-2", "a-3", "b-1"]
 
 

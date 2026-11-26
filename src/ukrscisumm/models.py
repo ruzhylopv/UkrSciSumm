@@ -233,7 +233,7 @@ class DocumentMeta(BaseModel):
         language: dc.language.iso.
         institution: dc.publisher.
         source_url: dc.identifier.uri.
-        collection_path: Community and collection names above the item, from stone.
+        collection_path: Community and collection names above the item, from the harvest.
         title_pdf: Work title on the title page.
         supervisor: Scientific supervisor on the title page.
         udc: UDC code on the title page.
@@ -473,7 +473,7 @@ class Check(BaseModel):
 class DocumentCheck(BaseModel):
     """Checks of one dissertation or autoreferat, silver/documents/{doc_id}/check.json. Identity
     decides whether the file is really a dissertation or an autoreferat and gates entry into
-    gold; quality only flags, because platinum decides per pair.
+    pairing; quality only flags, because the align step decides per pair.
 
     Attributes:
         doc_id: Document id.
@@ -514,9 +514,9 @@ class RepositoryProbe(BaseModel):
     failures: list[str]
 
 
-class StoneReceipt(BaseModel):
-    """What was harvested from one repository into stone and when; written last, so it marks a
-    finished harvest.
+class HarvestReceipt(BaseModel):
+    """What was harvested from one repository into bronze/_metadata and when; written last, so
+    it marks a finished harvest.
 
     Attributes:
         api_root: REST API root of the repository.

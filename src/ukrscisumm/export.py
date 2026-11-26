@@ -9,10 +9,10 @@ from typing import Any
 
 import polars as pl
 
-from ukrscisumm.gold import select_documents
+from ukrscisumm.align import PARQUET_ROW_GROUP_ROWS
+from ukrscisumm.edges import select_documents
 from ukrscisumm.licenses import FLAGS
 from ukrscisumm.pipeline import Layers, load_diagnostics
-from ukrscisumm.platinum import PARQUET_ROW_GROUP_ROWS
 from ukrscisumm.settings import CONFIG_PATH, REPOSITORY_ROOT
 from ukrscisumm.storage import save_json
 
@@ -106,7 +106,7 @@ def attach_metadata(
 
     Args:
         examples: Aligned examples.
-        pairs: Pairs from gold with their dissertation and autoreferat ids.
+        pairs: Pairs from the pair step with their dissertation and autoreferat ids.
         documents: Documents from select_documents.
 
     Returns:
@@ -139,7 +139,7 @@ def attach_licenses(
     Args:
         examples: Aligned examples.
         pairs: Pairs with their dissertation and autoreferat ids.
-        licenses: platinum/licenses.parquet.
+        licenses: silver/licenses.parquet.
 
     Returns:
         example_id, dissertation_license_id, autoreferat_license_id and the five booleans.
@@ -177,7 +177,7 @@ def text_analytics(path: Path) -> pl.DataFrame:
     the text columns, so the texts leave memory once it returns.
 
     Args:
-        path: platinum/alignments/examples.parquet.
+        path: silver/alignments/examples.parquet.
 
     Returns:
         example_id with source and target words and characters, extractive coverage and density.
@@ -207,13 +207,13 @@ def text_analytics(path: Path) -> pl.DataFrame:
 def pair_analytics(
     pairs: pl.DataFrame, examples: pl.DataFrame, alignments: pl.DataFrame
 ) -> pl.DataFrame:
-    """Summarize every aligned pair without text: the gold decision, the chapters and the
+    """Summarize every aligned pair without text: the pairing decision, the chapters and the
     examples per task.
 
     Args:
-        pairs: Gold pairs with scores.
+        pairs: Pairs with scores.
         examples: Benchmark examples with split and metadata.
-        alignments: Aligned pair list of platinum.
+        alignments: Aligned pair list of the align step.
 
     Returns:
         One row per pair.
@@ -239,30 +239,30 @@ def pair_analytics(
 
 
 def run_export(root: Path) -> None:
-    """Platinum step 2: write platinum/benchmark/examples.parquet with the source and target
-    texts, platinum/analytics/examples.parquet and pairs.parquet with the same keys and metrics
-    but no text, which are the only platinum files allowed in Git, and a manifest of the export.
+    """Gold step 2: write gold/benchmark/examples.parquet with the source and target texts,
+    gold/analytics/examples.parquet and pairs.parquet with the same keys and metrics but no
+    text, which are the only gold files allowed in Git, and a manifest of the export.
 
     Args:
         root: Data root.
     """
     layers = Layers(root)
     documents = select_documents(pl.read_parquet(layers.silver / "_catalog.parquet"))
-    alignments = pl.read_parquet(layers.platinum / "alignments" / "pairs.parquet")
-    pairs = pl.read_parquet(layers.gold / "pairs.parquet")
-    splits = pl.read_parquet(layers.gold / "splits.parquet").select("pair_id", "split")
-    examples_path = layers.platinum / "alignments" / "examples.parquet"
+    alignments = pl.read_parquet(layers.alignments / "pairs.parquet")
+    pairs = pl.read_parquet(layers.pairs / "pairs.parquet")
+    splits = pl.read_parquet(layers.pairs / "splits.parquet").select("pair_id", "split")
+    examples_path = layers.alignments / "examples.parquet"
     examples = pl.scan_parquet(examples_path).drop(*TEXT_COLUMNS).collect()
-    licenses = pl.read_parquet(layers.platinum / "licenses.parquet")
+    licenses = pl.read_parquet(layers.silver / "licenses.parquet")
     analytics = (
         attach_metadata(examples, pairs, documents)
         .join(attach_licenses(examples, pairs, licenses), on="example_id")
         .join(splits, on="pair_id")
         .join(text_analytics(examples_path), on="example_id", maintain_order="left")
     )
-    (layers.platinum / "benchmark").mkdir(parents=True, exist_ok=True)
-    (layers.platinum / "analytics").mkdir(parents=True, exist_ok=True)
-    analytics.write_parquet(layers.platinum / "analytics" / "examples.parquet")
+    (layers.gold / "benchmark").mkdir(parents=True, exist_ok=True)
+    (layers.gold / "analytics").mkdir(parents=True, exist_ok=True)
+    analytics.write_parquet(layers.gold / "analytics" / "examples.parquet")
     aligned_columns = pl.scan_parquet(examples_path).collect_schema().names()
     added_columns = [name for name in analytics.columns if name not in aligned_columns]
     (
@@ -274,12 +274,12 @@ def run_export(root: Path) -> None:
         )
         .select(*aligned_columns, *added_columns)
         .sink_parquet(
-            layers.platinum / "benchmark" / "examples.parquet",
+            layers.gold / "benchmark" / "examples.parquet",
             row_group_size=PARQUET_ROW_GROUP_ROWS,
         )
     )
     pair_analytics(pairs, analytics, alignments).write_parquet(
-        layers.platinum / "analytics" / "pairs.parquet"
+        layers.gold / "analytics" / "pairs.parquet"
     )
     poppler = sorted(
         {
@@ -299,7 +299,7 @@ def run_export(root: Path) -> None:
         "code_revision": git_revision(),
         "config_hash": file_digest(CONFIG_PATH),
         "catalog_revision": file_digest(layers.silver / "_catalog.parquet"),
-        "pairs_revision": file_digest(layers.gold / "pairs.parquet"),
+        "pairs_revision": file_digest(layers.pairs / "pairs.parquet"),
         "poppler_versions": poppler,
         "examples": analytics.height,
         "pairs": alignments.height,
@@ -314,5 +314,5 @@ def run_export(root: Path) -> None:
             for split, task, dissertation_license, autoreferat_license, count in counts.iter_rows()
         ],
     }
-    save_json(layers.platinum / "benchmark" / "manifest.json", manifest)
+    save_json(layers.gold / "benchmark" / "manifest.json", manifest)
     logger.info("export: %d examples from %d pairs", analytics.height, alignments.height)

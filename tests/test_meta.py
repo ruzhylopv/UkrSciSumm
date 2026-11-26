@@ -122,7 +122,7 @@ def test_shared_surname_and_patronymic_give_incompatible_author_keys(
     assert not are_authors_compatible(oksana, yuliia)
 
 
-def test_only_an_autoreferat_states_the_defense_and_council_comes_from_the_stone_path(
+def test_only_an_autoreferat_states_the_defense_and_council_comes_from_the_harvested_path(
     layers: Layers, silver_corpus: dict[str, DocumentRecord]
 ) -> None:
     metas_by_doc = metas(layers, silver_corpus)

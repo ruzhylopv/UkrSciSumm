@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 
 import polars as pl
 
-from ukrscisumm.models import StoneReceipt
+from ukrscisumm.models import HarvestReceipt
 from ukrscisumm.pipeline import Layers
 from ukrscisumm.storage import load_json, markdown_table, save_json, write_text
 
@@ -107,13 +107,13 @@ def joined(metadata: dict[str, list[str]], fields: list[str]) -> str:
 
 
 def catalog_row(
-    item: dict[str, Any], receipt: StoneReceipt, collections: dict[str, dict[str, str]]
+    item: dict[str, Any], receipt: HarvestReceipt, collections: dict[str, dict[str, str]]
 ) -> dict[str, str]:
-    """Flatten one stone item into the text columns the prefilter reads.
+    """Flatten one harvested item into the text columns the prefilter reads.
 
     Args:
-        item: Stone item record.
-        receipt: Stone receipt of its repository.
+        item: Harvested item record.
+        receipt: Harvest receipt of its repository.
         collections: Collection uuid -> {"handle", "name", "path"} of its repository.
 
     Returns:
@@ -142,7 +142,7 @@ def catalog_row(
 
 
 def finished_repositories(layers: Layers) -> list[Path]:
-    """List the stone folders of repositories whose harvest finished.
+    """List the metadata folders of repositories whose harvest finished.
 
     Args:
         layers: Data layers.
@@ -150,11 +150,11 @@ def finished_repositories(layers: Layers) -> list[Path]:
     Returns:
         Folders holding receipt.json, sorted by name.
     """
-    return sorted(path.parent for path in layers.stone.glob("*/receipt.json"))
+    return sorted(path.parent for path in layers.metadata.glob("*/receipt.json"))
 
 
-def load_stone(layers: Layers) -> pl.DataFrame:
-    """Read every finished stone harvest into one table, one row per item.
+def load_harvest(layers: Layers) -> pl.DataFrame:
+    """Read every finished harvest into one table, one row per item.
 
     Args:
         layers: Data layers.
@@ -164,7 +164,7 @@ def load_stone(layers: Layers) -> pl.DataFrame:
     """
     rows = []
     for folder in finished_repositories(layers):
-        receipt = StoneReceipt.model_validate(load_json(folder / "receipt.json"))
+        receipt = HarvestReceipt.model_validate(load_json(folder / "receipt.json"))
         collections = load_json(folder / "collections.json")
         with gzip.open(folder / "items.jsonl.gz", "rt", encoding="utf-8") as file:
             rows += [catalog_row(json.loads(line), receipt, collections) for line in file]
@@ -201,7 +201,7 @@ def flag_candidates(catalog: pl.DataFrame) -> pl.DataFrame:
     titles and collections also say «дисертацій».
 
     Args:
-        catalog: Catalog with the signal text columns, see load_stone.
+        catalog: Catalog with the signal text columns, see load_harvest.
 
     Returns:
         The catalog with one boolean column per signal and exclusion, signals (names of the
@@ -266,12 +266,12 @@ def summarize_candidates(
     Returns:
         Per repository: items, expected, candidates, and candidates per role guess. Per signal:
         candidates it fired on and candidates it alone fired on; per exclusion: items with a
-        signal it dropped. And the stone folders of unfinished harvests.
+        signal it dropped. And the metadata folders of unfinished harvests.
     """
     receipts = {
         receipt.api_root: receipt
         for receipt in (
-            StoneReceipt.model_validate(load_json(folder / "receipt.json"))
+            HarvestReceipt.model_validate(load_json(folder / "receipt.json"))
             for folder in finished_repositories(layers)
         )
     }
@@ -310,7 +310,7 @@ def summarize_candidates(
     ]
     unfinished = sorted(
         path.name
-        for path in layers.stone.glob("*")
+        for path in layers.metadata.glob("*")
         if path.is_dir() and not (path / "receipt.json").exists()
     )
     return per_repository.to_dicts(), per_signal, unfinished
@@ -319,7 +319,7 @@ def summarize_candidates(
 def write_prefilter_report(flagged: pl.DataFrame, layers: Layers) -> dict[str, Any]:
     """Write bronze/_prefilter/report.json and report.md: candidates per repository and role,
     how many candidates each signal fired on and on how many it was the only one, how many items
-    each exclusion dropped, and the repositories whose stone harvest has not finished.
+    each exclusion dropped, and the repositories whose harvest has not finished.
 
     Args:
         flagged: Output of flag_candidates.
@@ -378,16 +378,16 @@ def write_prefilter_report(flagged: pl.DataFrame, layers: Layers) -> dict[str, A
             ],
         ),
         "",
-        "Unfinished stone harvests: " + (", ".join(unfinished) or "none"),
+        "Unfinished harvests: " + (", ".join(unfinished) or "none"),
     ]
     write_text(layers.prefilter / "report.md", "\n".join(lines) + "\n")
     return report
 
 
 def run_prefilter(root: Path) -> pl.DataFrame:
-    """Bronze step 1: flag dissertation and autoreferat candidates among the stone items and write
-    bronze/_prefilter/catalog.parquet with every item, its signals and is_candidate, plus the
-    report.
+    """Bronze: flag dissertation and autoreferat candidates among the harvested items and
+    write bronze/_prefilter/catalog.parquet with every item, its signals and is_candidate, plus
+    the report.
 
     Args:
         root: Data root.
@@ -396,7 +396,7 @@ def run_prefilter(root: Path) -> pl.DataFrame:
         The flagged catalog.
     """
     layers = Layers(root)
-    flagged = flag_candidates(load_stone(layers))
+    flagged = flag_candidates(load_harvest(layers))
     layers.prefilter.mkdir(parents=True, exist_ok=True)
     flagged.drop("titles", "bibliographic", "abstract", "degree", "rights").write_parquet(
         layers.prefilter / "catalog.parquet"

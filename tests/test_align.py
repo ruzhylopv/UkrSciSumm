@@ -3,14 +3,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from ukrscisumm import platinum
-from ukrscisumm.document import Document
-from ukrscisumm.export import extractive_overlap, run_export, text_analytics
-from ukrscisumm.licenses import run_licenses
-from ukrscisumm.matching import run_gold
-from ukrscisumm.models import Autoreferat, Dissertation
-from ukrscisumm.pipeline import Layers
-from ukrscisumm.platinum import (
+from ukrscisumm import align
+from ukrscisumm.align import (
     EXAMPLE_SCHEMA,
     align_pair,
     candidate_examples,
@@ -20,6 +14,12 @@ from ukrscisumm.platinum import (
     run_align,
     serialize_span,
 )
+from ukrscisumm.document import Document
+from ukrscisumm.export import extractive_overlap, run_export, text_analytics
+from ukrscisumm.licenses import run_licenses
+from ukrscisumm.matching import run_pairing
+from ukrscisumm.models import Autoreferat, Dissertation
+from ukrscisumm.pipeline import Layers
 from ukrscisumm.storage import load_json, read_pages, write_pages
 from ukrscisumm.structure import recover_structure
 from ukrscisumm.text import build_vocabulary, reflow_lines
@@ -169,27 +169,27 @@ def test_extractive_overlap_of_a_copied_and_a_new_target() -> None:
     assert extractive_overlap(source, "") == (None, None)
 
 
-def test_the_export_has_text_only_in_the_benchmark_and_splits_match_gold(
-    layers: Layers, gold_catalog: pl.DataFrame
+def test_the_export_has_text_only_in_the_benchmark_and_splits_match_pairs(
+    layers: Layers, pairing_catalog: pl.DataFrame
 ) -> None:
     layers.silver.mkdir(parents=True, exist_ok=True)
-    gold_catalog.write_parquet(layers.silver / "_catalog.parquet")
-    run_gold(layers.root)
+    pairing_catalog.write_parquet(layers.silver / "_catalog.parquet")
+    run_pairing(layers.root)
     run_align(layers.root)
     run_licenses(layers.root, should_fetch=False)
     run_export(layers.root)
-    benchmark = pl.read_parquet(layers.platinum / "benchmark" / "examples.parquet")
-    analytics = pl.read_parquet(layers.platinum / "analytics" / "examples.parquet")
-    pairs = pl.read_parquet(layers.platinum / "analytics" / "pairs.parquet")
+    benchmark = pl.read_parquet(layers.gold / "benchmark" / "examples.parquet")
+    analytics = pl.read_parquet(layers.gold / "analytics" / "examples.parquet")
+    pairs = pl.read_parquet(layers.gold / "analytics" / "pairs.parquet")
     assert {"source_text", "target_text"} <= set(benchmark.columns)
     assert not {"source_text", "target_text"} & set(analytics.columns)
     assert not {"source_text", "target_text"} & set(pairs.columns)
     assert analytics.height == benchmark.height > 0
-    splits = pl.read_parquet(layers.gold / "splits.parquet")
+    splits = pl.read_parquet(layers.pairs / "splits.parquet")
     assert set(benchmark["split"]) <= set(splits["split"])
     by_pair = dict(splits.select("pair_id", "split").iter_rows())
     assert all(by_pair[row["pair_id"]] == row["split"] for row in benchmark.iter_rows(named=True))
-    manifest = load_json(layers.platinum / "benchmark" / "manifest.json")
+    manifest = load_json(layers.gold / "benchmark" / "manifest.json")
     assert manifest["examples"] == benchmark.height
     assert sum(c["examples"] for c in manifest["counts"]) == benchmark.height
     assert {"degree_level", "specialty_code", "defense_year"} <= set(benchmark.columns)
@@ -202,14 +202,14 @@ def test_the_export_has_text_only_in_the_benchmark_and_splits_match_gold(
 
 
 def test_aligning_in_chunks_writes_the_examples_of_every_pair_in_order(
-    layers: Layers, gold_catalog: pl.DataFrame, monkeypatch: pytest.MonkeyPatch
+    layers: Layers, pairing_catalog: pl.DataFrame, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     layers.silver.mkdir(parents=True, exist_ok=True)
-    gold_catalog.write_parquet(layers.silver / "_catalog.parquet")
-    run_gold(layers.root)
-    monkeypatch.setattr(platinum, "ALIGN_CHUNK_PAIRS", 1)
+    pairing_catalog.write_parquet(layers.silver / "_catalog.parquet")
+    run_pairing(layers.root)
+    monkeypatch.setattr(align, "ALIGN_CHUNK_PAIRS", 1)
     run_align(layers.root)
-    accepted = pl.read_parquet(layers.gold / "pairs.parquet").filter(
+    accepted = pl.read_parquet(layers.pairs / "pairs.parquet").filter(
         pl.col("decision") == "accepted"
     )
     expected = [
@@ -217,10 +217,10 @@ def test_aligning_in_chunks_writes_the_examples_of_every_pair_in_order(
         for pair in accepted.iter_rows(named=True)
         for example in align_pair(layers, pair)[0]
     ]
-    written = pl.read_parquet(layers.platinum / "alignments" / "examples.parquet")
+    written = pl.read_parquet(layers.alignments / "examples.parquet")
     assert accepted.height > 1
     assert written.equals(pl.DataFrame(expected, schema=EXAMPLE_SCHEMA))
-    assert not [path for path in (layers.platinum / "alignments").iterdir() if path.is_dir()]
+    assert not [path for path in (layers.alignments).iterdir() if path.is_dir()]
 
 
 def test_text_analytics_counts_words_as_space_separated_pieces(tmp_path: Path) -> None:

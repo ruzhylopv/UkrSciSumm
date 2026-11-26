@@ -302,7 +302,7 @@ def fetch_item(given_url: str, root: Path, session: PoliteSession) -> None:
 def fetch_candidate(
     session: PoliteSession, api_root: str, uuid: str, handle: str, root: Path
 ) -> Receipt | None:
-    """Fetch one stone item by its REST API root and uuid into bronze/{doc_id}/, see
+    """Fetch one harvested item by its REST API root and uuid into bronze/{doc_id}/, see
     fetch_record. The API root is used as is, since its host can differ from the UI host of the
     handle URLs; the document id comes from the API host.
 
@@ -626,7 +626,7 @@ def fetch_repository_candidates(
 
 
 def fetch_candidates(root: Path, settings: FetchSettings) -> list[tuple[str, str]]:
-    """Bronze step 2: fetch every candidate of bronze/_prefilter/catalog.parquet into bronze,
+    """Bronze: fetch every candidate of bronze/_prefilter/catalog.parquet into bronze,
     repositories in parallel, each with its own polite session. Finished items are skipped, so
     the step can be stopped and rerun at any time.
 

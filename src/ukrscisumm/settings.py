@@ -126,7 +126,7 @@ class StructureSettings(BaseModel):
 
 
 class CheckSettings(BaseModel):
-    """Thresholds of step 5, the per-role checks before gold.
+    """Thresholds of step 5, the per-role checks before pairing.
 
     Attributes:
         min_chapters: Fewest chapters a dissertation must have.
@@ -139,7 +139,7 @@ class CheckSettings(BaseModel):
 
 
 class PairingSettings(BaseModel):
-    """Options of gold, which pairs autoreferats with dissertations.
+    """Options of the pair step, which pairs autoreferats with dissertations.
 
     Attributes:
         year_window: Blocking admits a pair whose defense years differ by at most this much; a
@@ -169,8 +169,8 @@ class PairingSettings(BaseModel):
     validation_share: float
 
 
-class PlatinumSettings(BaseModel):
-    """Options of platinum, which aligns the paired documents.
+class AlignSettings(BaseModel):
+    """Options of the align step, which aligns the paired documents.
 
     Attributes:
         min_alignment_similarity: Lexical similarity below which an aligned example is flagged.
@@ -191,8 +191,8 @@ class PipelineSettings(BaseModel):
         meta: Options of step 3.
         structure: Thresholds of step 4.
         check: Thresholds of step 5.
-        pairing: Options of gold.
-        platinum: Options of platinum.
+        pairing: Options of the pair step.
+        align: Options of the align step.
     """
 
     fetch: FetchSettings
@@ -204,7 +204,7 @@ class PipelineSettings(BaseModel):
     structure: StructureSettings
     check: CheckSettings
     pairing: PairingSettings
-    platinum: PlatinumSettings
+    align: AlignSettings
 
 
 @cache

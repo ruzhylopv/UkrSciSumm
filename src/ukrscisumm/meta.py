@@ -182,11 +182,11 @@ def from_repository(
     year = CITATION_YEAR.search(citation)
     put("year_citation", int(year.group(1)) if year else None, "dc.identifier.citation")
 
-    put("collection_path", squash(collection_path) or None, "stone collections.json path")
+    put("collection_path", squash(collection_path) or None, "harvested collections.json path")
     put(
         "council",
         parse_council(squash(collection_path)) or parse_council(squash(collection_name)),
-        "stone collections.json path",
+        "harvested collections.json path",
     )
     council_field = re.search(r"\(([^)]+)\)", squash(collection_name))
     put(
@@ -198,34 +198,36 @@ def from_repository(
 
 
 @cache
-def stone_collections(path: Path) -> dict[str, Any]:
-    """Read the collections.json of a stone repository once per process.
+def harvested_collections(path: Path) -> dict[str, Any]:
+    """Read the harvested collections.json of a repository once per process.
 
     Args:
-        path: stone/{netloc}/collections.json.
+        path: bronze/_metadata/{netloc}/collections.json.
 
     Returns:
-        Collection uuid to {"handle", "name", "path"}, empty when the repository is not in stone.
+        Collection uuid to {"handle", "name", "path"}, empty when the repository was not harvested.
     """
     return load_json_if_exists(path) or {}
 
 
 def read_collection(layers: Layers, owner: str) -> tuple[str, str]:
     """Find the name and the full path of the collection an item belongs to: the uuid comes from
-    the item's bronze collection.json and the path from the stone harvest of its repository.
+    the item's bronze collection.json and the path from the harvest of its repository.
 
     Args:
         layers: Data layers.
         owner: Bronze item id.
 
     Returns:
-        Collection name and path, empty strings without a collection or a stone harvest.
+        Collection name and path, empty strings without a collection or a harvest.
     """
     folder = layers.bronze / owner
     collection = load_json_if_exists(folder / "collection.json") or {}
     receipt = Receipt.model_validate(load_json(folder / "receipt.json"))
-    stone = stone_collections(layers.stone / urlparse(receipt.api_base).netloc / "collections.json")
-    known = stone.get(collection.get("uuid"), {})
+    harvested = harvested_collections(
+        layers.metadata / urlparse(receipt.api_base).netloc / "collections.json"
+    )
+    known = harvested.get(collection.get("uuid"), {})
     return known.get("name") or collection.get("name") or "", known.get("path") or ""
 
 
