@@ -1,4 +1,5 @@
 import hashlib
+import socket
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,24 @@ AUTOREFERAT_PAGES = [
 ]
 
 SILVER_DOCUMENTS = {"dissertation": "d-000000000001", "autoreferat": "d-000000000002"}
+
+
+@pytest.fixture(autouse=True)
+def reject_network_access(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail ordinary tests if any code attempts an outbound network connection."""
+
+    connect = socket.socket.connect
+
+    def reject_connection(*arguments: object, **options: object) -> None:
+        raise AssertionError("Unit tests must not access the network or download model artifacts")
+
+    def connect_local_only(sock: socket.socket, address: Any) -> None:
+        if sock.family != socket.AF_UNIX:
+            reject_connection()
+        connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect_local_only)
+    monkeypatch.setattr(socket, "create_connection", reject_connection)
 
 
 @pytest.fixture
