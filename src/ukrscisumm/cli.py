@@ -6,6 +6,7 @@ from typing import Annotated
 import typer
 
 from ukrscisumm.align import run_align
+from ukrscisumm.batches import run_batch, write_batches
 from ukrscisumm.calibration import run_pairing_eval
 from ukrscisumm.catalog import run_catalog
 from ukrscisumm.check import run_check
@@ -63,6 +64,7 @@ RunDirectoryOption = Annotated[
 ]
 MANIFESTS = REPOSITORY_ROOT / "manifests"
 CONFIG = REPOSITORY_ROOT / "config"
+BATCHES = MANIFESTS / "batches"
 
 
 @app.callback()
@@ -171,6 +173,16 @@ def subset(
 
 
 @app.command()
+def batches(
+    output: Annotated[Path, typer.Option(help="Folder of the batch lists.")] = BATCHES,
+    root: RootOption = DATA_ROOT,
+) -> None:
+    """Pull the receipts of the raw items from UKRSCISUMM_REMOTE_ITEMS and cut the items into
+    batch lists of one repository each, at most [batches] max_gigabytes of PDFs."""
+    write_batches(root, output, load_settings().batches.max_gigabytes)
+
+
+@app.command()
 def bronze(root: RootOption = DATA_ROOT) -> None:
     """Run the bronze steps prefilter and fetch over the harvested metadata; harvest is slow and
     runs on its own."""
@@ -244,9 +256,22 @@ def align(root: RootOption = DATA_ROOT) -> None:
 
 
 @app.command()
-def silver(refresh: RefreshOption = False, root: RootOption = DATA_ROOT) -> None:
+def silver(
+    refresh: RefreshOption = False,
+    root: RootOption = DATA_ROOT,
+    batch: Annotated[
+        str | None,
+        typer.Option(
+            help="Run only steps 1 to 5 on this batch of manifests/batches, pulling its items "
+            "from the drive and mirroring its documents back."
+        ),
+    ] = None,
+) -> None:
     """Run the silver steps 1 to 8: classify, texts, meta, structure, check, catalog, pair, align.
     --refresh applies to the per-document steps 1 to 5."""
+    if batch:
+        run_batch(root, BATCHES / f"{batch}.txt", refresh)
+        return
     run_classify(root, refresh)
     run_texts(root, refresh)
     run_meta(root, refresh)

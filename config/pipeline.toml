@@ -16,6 +16,9 @@ workers = 8
 [pipeline]
 workers = 8
 
+[batches]
+max_gigabytes = 8
+
 [roles]
 title_pages = 3
 min_title_chars = 100

@@ -10,6 +10,8 @@ CONFIG_PATH = Path(
     config("UKRSCISUMM_CONFIG", default=str(REPOSITORY_ROOT / "config" / "pipeline.toml"))
 )
 DATA_ROOT = Path(config("UKRSCISUMM_DATA_ROOT", default=str(REPOSITORY_ROOT / ".data")))
+REMOTE = config("UKRSCISUMM_REMOTE", default="drive:v2")
+REMOTE_ITEMS = config("UKRSCISUMM_REMOTE_ITEMS", default="drive:v1/bronze")
 
 
 class FetchSettings(BaseModel):
@@ -58,6 +60,17 @@ class StepSettings(BaseModel):
     """
 
     workers: int
+
+
+class BatchSettings(BaseModel):
+    """Options of the batches the per-document silver steps run in.
+
+    Attributes:
+        max_gigabytes: Largest total size of the PDFs of one batch, in 10^9 bytes; a group of
+            items sharing a PDF larger than this forms a batch of its own.
+    """
+
+    max_gigabytes: float
 
 
 class RolesSettings(BaseModel):
@@ -186,6 +199,7 @@ class PipelineSettings(BaseModel):
         fetch: Options of the DSpace fetcher.
         probe: Options of the repository probe.
         pipeline: Options shared by the silver steps.
+        batches: Options of the batches.
         roles: Thresholds of the classify step.
         texts: Thresholds of step 2.
         meta: Options of step 3.
@@ -198,6 +212,7 @@ class PipelineSettings(BaseModel):
     fetch: FetchSettings
     probe: ProbeSettings
     pipeline: StepSettings
+    batches: BatchSettings
     roles: RolesSettings
     texts: TextsSettings
     meta: MetaSettings

@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -118,19 +119,22 @@ def recover_structure(layers: Layers, doc_id: str) -> str:
     return line + "".join(f"\n  ! {warning}" for warning in warnings)
 
 
-def run_structure(root: Path, should_refresh: bool = False) -> None:
+def run_structure(
+    root: Path, should_refresh: bool = False, doc_ids: Collection[str] | None = None
+) -> None:
     """Step 4: recover the structure of every dissertation and autoreferat with a text; documents
     with a structure.json are skipped unless should_refresh is set.
 
     Args:
         root: Data root.
         should_refresh: Whether to parse documents again after the parser changed.
+        doc_ids: Documents to work on, such as those of one batch; all of silver when None.
     """
     layers = Layers(root)
     run_step(
         layers,
         "structure",
-        extracted_docs(layers, "structure"),
+        extracted_docs(layers, "structure", doc_ids),
         partial(recover_structure, layers),
         output=lambda doc_id: layers.documents / doc_id / "structure.json",
         should_refresh=should_refresh,

@@ -1,5 +1,6 @@
 import json
 import re
+from collections.abc import Collection
 from functools import cache, partial
 from pathlib import Path
 from typing import Any
@@ -645,19 +646,22 @@ def collect_meta(layers: Layers, doc_id: str) -> str:
     )
 
 
-def run_meta(root: Path, should_refresh: bool = False) -> None:
+def run_meta(
+    root: Path, should_refresh: bool = False, doc_ids: Collection[str] | None = None
+) -> None:
     """Step 3: collect the metadata of every document with a text into meta.json; documents with
     a meta.json are skipped unless should_refresh is set.
 
     Args:
         root: Data root.
         should_refresh: Whether to collect documents again after the code changed.
+        doc_ids: Documents to work on, such as those of one batch; all of silver when None.
     """
     layers = Layers(root)
     run_step(
         layers,
         "meta",
-        extracted_docs(layers, "meta"),
+        extracted_docs(layers, "meta", doc_ids),
         partial(collect_meta, layers),
         output=lambda doc_id: layers.documents / doc_id / "meta.json",
         should_refresh=should_refresh,

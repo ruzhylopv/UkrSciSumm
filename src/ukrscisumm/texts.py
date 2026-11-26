@@ -1,6 +1,7 @@
 import re
 import statistics
 from collections import Counter
+from collections.abc import Collection
 from functools import cache, partial
 from itertools import pairwise
 from pathlib import Path
@@ -337,7 +338,9 @@ def extract_document(layers: Layers, doc_id: str) -> str:
     )
 
 
-def run_texts(root: Path, should_refresh: bool = False) -> None:
+def run_texts(
+    root: Path, should_refresh: bool = False, doc_ids: Collection[str] | None = None
+) -> None:
     """Step 2: extract page-level text, detect its language and run quality checks for every
     dissertation and autoreferat in silver. Documents with a text.json, and those this step
     quarantined, are skipped unless should_refresh is set; a refreshed document that now passes
@@ -346,12 +349,13 @@ def run_texts(root: Path, should_refresh: bool = False) -> None:
     Args:
         root: Data root.
         should_refresh: Whether to extract documents again after the code or thresholds changed.
+        doc_ids: Documents to work on, such as those of one batch; all of silver when None.
     """
     layers = Layers(root)
     run_step(
         layers,
         "text",
-        silver_docs(layers, "text"),
+        silver_docs(layers, "text", doc_ids),
         partial(extract_document, layers),
         output=lambda doc_id: layers.documents / doc_id / "text.json",
         should_refresh=should_refresh,

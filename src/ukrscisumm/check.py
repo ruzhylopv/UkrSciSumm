@@ -1,4 +1,5 @@
 import re
+from collections.abc import Collection
 from functools import partial
 from pathlib import Path
 
@@ -146,13 +147,16 @@ def check_document(layers: Layers, doc_id: str) -> str:
     return f"{record.role} identity ok{flagged}"
 
 
-def run_check(root: Path, should_refresh: bool = False) -> None:
+def run_check(
+    root: Path, should_refresh: bool = False, doc_ids: Collection[str] | None = None
+) -> None:
     """Step 5: check every dissertation and autoreferat with a structure; documents with a
     check.json are skipped unless should_refresh is set.
 
     Args:
         root: Data root.
         should_refresh: Whether to check documents again after the parser or thresholds changed.
+        doc_ids: Documents to work on, such as those of one batch; all of silver when None.
     """
     layers = Layers(root)
     run_step(
@@ -160,7 +164,7 @@ def run_check(root: Path, should_refresh: bool = False) -> None:
         "check",
         [
             doc_id
-            for doc_id in extracted_docs(layers, "check")
+            for doc_id in extracted_docs(layers, "check", doc_ids)
             if (layers.documents / doc_id / "structure.json").exists()
         ],
         partial(check_document, layers),

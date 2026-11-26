@@ -75,6 +75,11 @@ class Layers:
         return self.silver / "_stages"
 
     @property
+    def batches(self) -> Path:
+        """Summary of every batch run, one JSON file per batch."""
+        return self.silver / "_batches"
+
+    @property
     def pairs(self) -> Path:
         """Candidate edges, accepted pairs, unmatched documents and splits."""
         return self.silver / "pairs"
@@ -155,7 +160,9 @@ def quarantined_at(layers: Layers, doc_id: str) -> str | None:
     return record["stage"] if record else None
 
 
-def silver_docs(layers: Layers, stage: str | None = None) -> list[str]:
+def silver_docs(
+    layers: Layers, stage: str | None = None, doc_ids: Iterable[str] | None = None
+) -> list[str]:
     """List the dissertations and autoreferats in silver that a step works on; reviews and other
     files have a document.json too but go no further. A document quarantined by a later step
     passed this one, so a step still lists it and a fix that makes it pass can release it.
@@ -164,14 +171,21 @@ def silver_docs(layers: Layers, stage: str | None = None) -> list[str]:
         layers: Data layers.
         stage: The step asking. Documents it quarantined, and documents a later step
             quarantined, are listed too; without a step only documents that are not quarantined.
+        doc_ids: Documents to choose from, such as those of one batch; all of silver when None.
 
     Returns:
         Sorted document ids.
     """
+    paths = (
+        layers.documents.glob(f"{DOCUMENT_PREFIX}*/document.json")
+        if doc_ids is None
+        else (layers.documents / doc_id / "document.json" for doc_id in doc_ids)
+    )
     return sorted(
         path.parent.name
-        for path in layers.documents.glob(f"{DOCUMENT_PREFIX}*/document.json")
-        if load_json(path)["role"] in TEXT_ROLES
+        for path in paths
+        if path.exists()
+        and load_json(path)["role"] in TEXT_ROLES
         and is_open_to(quarantined_at(layers, path.parent.name), stage)
     )
 
@@ -191,20 +205,21 @@ def is_open_to(quarantined: str | None, stage: str | None) -> bool:
     return stage is not None and STEPS.index(quarantined) >= STEPS.index(stage)
 
 
-def extracted_docs(layers: Layers, stage: str) -> list[str]:
+def extracted_docs(layers: Layers, stage: str, doc_ids: Iterable[str] | None = None) -> list[str]:
     """List the dissertations and autoreferats whose text has been extracted, the documents the
     steps after the text step work on.
 
     Args:
         layers: Data layers.
         stage: The step asking, see silver_docs.
+        doc_ids: Documents to choose from; all of silver when None.
 
     Returns:
         Sorted document ids.
     """
     return [
         doc_id
-        for doc_id in silver_docs(layers, stage)
+        for doc_id in silver_docs(layers, stage, doc_ids)
         if (layers.documents / doc_id / "text.json").exists()
     ]
 
