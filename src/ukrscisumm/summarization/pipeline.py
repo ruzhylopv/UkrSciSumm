@@ -47,9 +47,7 @@ class ScientificSummarizer:
         config: Requested strategy and operational limits.
     """
 
-    def __init__(
-        self, llm: LLMBackend, counter: TokenCounter, config: SummarizationConfig
-    ) -> None:
+    def __init__(self, llm: LLMBackend, counter: TokenCounter, config: SummarizationConfig) -> None:
         self._llm = llm
         self._counter = counter
         self._config = config
@@ -103,9 +101,7 @@ class ScientificSummarizer:
             can_retry = False
             try:
                 if response.model_id != budget.model_id:
-                    raise ValueError(
-                        "Tokenizer and generation model identifiers differ"
-                    )
+                    raise ValueError("Tokenizer and generation model identifiers differ")
                 if (
                     response.input_tokens is not None
                     and response.input_tokens != budget.prompt_tokens
@@ -113,13 +109,8 @@ class ScientificSummarizer:
                     raise ValueError(
                         "Native prompt measurement differs from backend-reported input tokens"
                     )
-                if (
-                    response.output_tokens is not None
-                    and response.output_tokens > output_tokens
-                ):
-                    raise ValueError(
-                        "Backend exceeded the reserved output token budget"
-                    )
+                if response.output_tokens is not None and response.output_tokens > output_tokens:
+                    raise ValueError("Backend exceeded the reserved output token budget")
                 can_retry = True
                 notes = parse_notes(response.text, source_ids)
             except ValueError as error:
@@ -187,15 +178,11 @@ class ScientificSummarizer:
                 messages, stage, level, output, sources, budget, request_id
             )
         except SummarizationError as error:
-            raise SummarizationError(
-                str(error), (*execution.steps, *error.steps)
-            ) from error
+            raise SummarizationError(str(error), (*execution.steps, *error.steps)) from error
         execution.steps.extend(attempts)
         return notes
 
-    def _can_fit_map(
-        self, document: DocumentSection, planner: BudgetPlanner, chunk: Chunk
-    ) -> bool:
+    def _can_fit_map(self, document: DocumentSection, planner: BudgetPlanner, chunk: Chunk) -> bool:
         return planner.measure(
             map_messages(document, chunk), self._config.map_output_tokens
         ).is_fitting
@@ -305,9 +292,7 @@ class ScientificSummarizer:
             Final notes, source lookup and complete per-invocation diagnostics.
         """
         section = (
-            DocumentSection(
-                f"section:{sha256(document.encode()).hexdigest()[:12]}", document
-            )
+            DocumentSection(f"section:{sha256(document.encode()).hexdigest()[:12]}", document)
             if isinstance(document, str)
             else document
         )

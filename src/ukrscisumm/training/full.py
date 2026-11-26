@@ -141,8 +141,7 @@ def inspect_full_model(model: Any) -> ParameterReport:
     return ParameterReport(
         decoder_prefix=find_decoder_prefix(model),
         total_parameters=counts["language"] + counts["non_language"],
-        trainable_parameters=counts["trainable_language"]
-        + counts["trainable_non_language"],
+        trainable_parameters=counts["trainable_language"] + counts["trainable_non_language"],
         language_parameters=counts["language"],
         trainable_language_parameters=counts["trainable_language"],
         non_language_parameters=counts["non_language"],

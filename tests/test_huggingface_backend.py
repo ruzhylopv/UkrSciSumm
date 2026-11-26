@@ -50,20 +50,14 @@ def runtime() -> Iterator[MockRuntime]:
         is_encoder_decoder=False,
         dtype="bfloat16",
         _commit_hash="resolved-sha",
-        get_text_config=MagicMock(
-            return_value=SimpleNamespace(max_position_embeddings=32)
-        ),
+        get_text_config=MagicMock(return_value=SimpleNamespace(max_position_embeddings=32)),
     )
-    transformers.GenerationConfig.side_effect = lambda **kwargs: SimpleNamespace(
-        **kwargs
-    )
+    transformers.GenerationConfig.side_effect = lambda **kwargs: SimpleNamespace(**kwargs)
     model = MagicMock()
     model.config = transformers.AutoConfig.from_pretrained.return_value
     model.device = "cuda:0"
     model.dtype = "bfloat16"
-    model.config.get_text_config.return_value = SimpleNamespace(
-        max_position_embeddings=32
-    )
+    model.config.get_text_config.return_value = SimpleNamespace(max_position_embeddings=32)
     model.generation_config = SimpleNamespace(
         bos_token_id=2, eos_token_id=[1, 106], pad_token_id=0, do_sample=True, top_k=64
     )
@@ -94,9 +88,7 @@ def runtime() -> Iterator[MockRuntime]:
     adapted.device = "cuda:0"
     adapted.dtype = "bfloat16"
     adapted.config = model.config
-    adapted.parameters.return_value = [
-        SimpleNamespace(requires_grad=False, device="cuda:0")
-    ]
+    adapted.parameters.return_value = [SimpleNamespace(requires_grad=False, device="cuda:0")]
     adapted.generate.return_value = [[2, 3, 4, 5, 11, 12, 106]]
     original_import = importlib.import_module
 
@@ -140,9 +132,7 @@ def test_text_tokenization_preserves_source_without_loading_weights(
     runtime.transformers.AutoConfig.from_pretrained.return_value.model_type = model_type
     backend = HuggingFaceBackend(ModelConfig("org/model"))
     backend.prepare_tokenizer()
-    tokenizer = (
-        runtime.processor.tokenizer if model_type == "gemma3" else runtime.tokenizer
-    )
+    tokenizer = runtime.processor.tokenizer if model_type == "gemma3" else runtime.tokenizer
     tokenizer.encode.return_value = [17, 23]
     tokenizer.decode.return_value = "  E = mc²\n"
     assert backend.encode_text("  E = mc²\n") == [17, 23]
@@ -180,9 +170,7 @@ def test_load_passes_revision_precision_and_offline_settings(
         assert arguments.kwargs["revision"] == "commit-123"
         assert arguments.kwargs["local_files_only"] is True
         assert arguments.kwargs["trust_remote_code"] is False
-    arguments = (
-        runtime.transformers.Gemma3ForConditionalGeneration.from_pretrained.call_args.kwargs
-    )
+    arguments = runtime.transformers.Gemma3ForConditionalGeneration.from_pretrained.call_args.kwargs
     assert arguments["dtype"] == "bfloat16"
     assert arguments["device_map"] == "cuda:0"
     assert arguments["attn_implementation"] == "sdpa"
@@ -191,9 +179,7 @@ def test_load_passes_revision_precision_and_offline_settings(
 def test_auto_dtype_preserves_native_precision(runtime: MockRuntime) -> None:
     """Let Transformers resolve native checkpoint precision without an FP32 override."""
     info = create_llm(ModelConfig("org/model", device="cuda")).load()
-    arguments = (
-        runtime.transformers.Gemma3ForConditionalGeneration.from_pretrained.call_args.kwargs
-    )
+    arguments = runtime.transformers.Gemma3ForConditionalGeneration.from_pretrained.call_args.kwargs
     assert arguments["dtype"] == "auto"
     assert info.dtype == "bfloat16"
 
@@ -202,9 +188,7 @@ def test_explicit_float32_is_supported(runtime: MockRuntime) -> None:
     """Honor explicitly requested numerical experiments."""
     runtime.model.dtype = "float32"
     create_llm(ModelConfig("org/model", device="cuda", dtype="float32")).load()
-    arguments = (
-        runtime.transformers.Gemma3ForConditionalGeneration.from_pretrained.call_args.kwargs
-    )
+    arguments = runtime.transformers.Gemma3ForConditionalGeneration.from_pretrained.call_args.kwargs
     assert arguments["dtype"] == "float32"
 
 
@@ -308,9 +292,7 @@ def test_native_gemma_template_and_completion_decoding(runtime: MockRuntime) -> 
         return_tensors="pt",
     )
     runtime.batch.to.assert_called_once_with("cuda:0")
-    runtime.processor.decode.assert_called_once_with(
-        [11, 12, 106], skip_special_tokens=True
-    )
+    runtime.processor.decode.assert_called_once_with([11, 12, 106], skip_special_tokens=True)
     assert result.text == "Це відповідь."
     assert result.model_id == "org/model"
     assert result.input_tokens == 4
@@ -346,9 +328,7 @@ def test_generate_runs_inside_inference_mode(runtime: MockRuntime) -> None:
 
 def test_greedy_parameters_override_checkpoint_sampling(runtime: MockRuntime) -> None:
     """Use single-sequence greedy decoding with no active sampling arguments."""
-    backend = create_llm(
-        ModelConfig("org/model", generation=GenerationConfig(max_new_tokens=19))
-    )
+    backend = create_llm(ModelConfig("org/model", generation=GenerationConfig(max_new_tokens=19)))
     backend.load()
     backend.generate([Message("user", "Текст")])
     arguments = runtime.model.generate.call_args.kwargs
@@ -381,9 +361,7 @@ def test_tokenizer_preparation_and_measurement_do_not_load_weights(
     runtime.batch.to.assert_not_called()
     runtime.processor.tokenizer.encode.return_value = [10, 11]
     assert backend.count_tokens("Текст") == 2
-    runtime.processor.tokenizer.encode.assert_called_once_with(
-        "Текст", add_special_tokens=False
-    )
+    runtime.processor.tokenizer.encode.assert_called_once_with("Текст", add_special_tokens=False)
 
 
 def test_native_prompt_measurement_matches_generation(runtime: MockRuntime) -> None:
@@ -420,9 +398,7 @@ def test_automatic_generation_requires_an_explicit_safety_cap(
     backend = create_llm(ModelConfig("org/model"))
     backend.load()
     with pytest.raises(GenerationError, match="max_auto_output_tokens"):
-        backend.generate(
-            [Message("user", "Текст")], GenerationConfig(max_new_tokens=None)
-        )
+        backend.generate([Message("user", "Текст")], GenerationConfig(max_new_tokens=None))
     runtime.model.generate.assert_not_called()
 
 
@@ -430,9 +406,7 @@ def test_automatic_generation_honors_output_cap(runtime: MockRuntime) -> None:
     """Use the smaller of remaining context and configured automatic output budget."""
     backend = create_llm(ModelConfig("org/model", max_auto_output_tokens=9))
     backend.load()
-    result = backend.generate(
-        [Message("user", "Текст")], GenerationConfig(max_new_tokens=None)
-    )
+    result = backend.generate([Message("user", "Текст")], GenerationConfig(max_new_tokens=None))
     assert result.max_new_tokens == 9
 
 
@@ -490,15 +464,11 @@ def test_auto_budget_rejects_exhausted_context_before_device_transfer(
     runtime: MockRuntime, context_limit: int
 ) -> None:
     """Reject a full or overflowing prompt without transferring tensors or generating."""
-    runtime.model.config.get_text_config.return_value.max_position_embeddings = (
-        context_limit
-    )
+    runtime.model.config.get_text_config.return_value.max_position_embeddings = context_limit
     backend = create_llm(ModelConfig("org/model", max_auto_output_tokens=32))
     backend.load()
     with pytest.raises(GenerationError, match="no room|No room"):
-        backend.generate(
-            [Message("user", "Текст")], GenerationConfig(max_new_tokens=None)
-        )
+        backend.generate([Message("user", "Текст")], GenerationConfig(max_new_tokens=None))
     runtime.model.generate.assert_not_called()
     runtime.batch.to.assert_not_called()
 
@@ -508,16 +478,12 @@ def test_auto_budget_requires_valid_model_context_metadata(
     runtime: MockRuntime, context_limit: Any
 ) -> None:
     """Avoid guessing context size from tokenizer defaults or unrelated model fields."""
-    runtime.model.config.get_text_config.return_value.max_position_embeddings = (
-        context_limit
-    )
+    runtime.model.config.get_text_config.return_value.max_position_embeddings = context_limit
     runtime.processor.tokenizer.model_max_length = 10**30
     backend = create_llm(ModelConfig("org/model", max_auto_output_tokens=32))
     backend.load()
     with pytest.raises(GenerationError, match="max_position_embeddings"):
-        backend.generate(
-            [Message("user", "Текст")], GenerationConfig(max_new_tokens=None)
-        )
+        backend.generate([Message("user", "Текст")], GenerationConfig(max_new_tokens=None))
     runtime.model.generate.assert_not_called()
 
 
@@ -525,14 +491,10 @@ def test_explicit_budget_does_not_require_context_metadata(
     runtime: MockRuntime,
 ) -> None:
     """Preserve explicit generation settings for models without usable context metadata."""
-    runtime.model.config.get_text_config.side_effect = ValueError(
-        "metadata unavailable"
-    )
+    runtime.model.config.get_text_config.side_effect = ValueError("metadata unavailable")
     backend = create_llm(ModelConfig("org/model"))
     backend.load()
-    response = backend.generate(
-        [Message("user", "Текст")], GenerationConfig(max_new_tokens=9)
-    )
+    response = backend.generate([Message("user", "Текст")], GenerationConfig(max_new_tokens=9))
     assert runtime.model.generate.call_args.kwargs["max_new_tokens"] == 9
     assert response.max_new_tokens == 9
     runtime.model.config.get_text_config.assert_not_called()
@@ -592,9 +554,7 @@ def test_integer_temperature_maps_to_float_for_transformers(
         ["user", "assistant"],
     ],
 )
-def test_gemma_rejects_invalid_role_sequences(
-    runtime: MockRuntime, roles: list[Role]
-) -> None:
+def test_gemma_rejects_invalid_role_sequences(runtime: MockRuntime, roles: list[Role]) -> None:
     """Require a leading optional system turn and alternating turns ending with a user."""
     backend = create_llm(ModelConfig("org/model"))
     backend.load()

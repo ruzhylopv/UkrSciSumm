@@ -29,9 +29,7 @@ def test_full_model_trains_the_whole_language_model_only(
     assert not any("lora_" in name for name, _ in model.named_parameters())
     unique = {id(parameter): parameter for parameter in model.parameters()}
     assert report.total_parameters == sum(p.numel() for p in unique.values())
-    assert report.trainable_parameters == sum(
-        p.numel() for p in unique.values() if p.requires_grad
-    )
+    assert report.trainable_parameters == sum(p.numel() for p in unique.values() if p.requires_grad)
     assert report.language_parameters == report.trainable_language_parameters
     assert report.language_parameters == sum(p.numel() for p in language.parameters())
     assert report.trainable_non_language_parameters == 0
@@ -41,9 +39,7 @@ def test_full_model_trains_the_whole_language_model_only(
         "model.vision_tower",
         "model.multi_modal_projector",
     )
-    assert report.tied_parameters == {
-        "lm_head.weight": "model.language_model.embed_tokens.weight"
-    }
+    assert report.tied_parameters == {"lm_head.weight": "model.language_model.embed_tokens.weight"}
 
 
 def test_unexpected_full_trainability_is_rejected(

@@ -222,8 +222,17 @@ __marimo__/
 
 
 .data
+.artifacts
 *.pdf
 
 .DS_Store
-.artifacts/
+.data-dev
+.data-local
+.data-full
+
+/gold/
+/platinum/alignments/
+/platinum/benchmark/
+/licenses/
+
 outputs/

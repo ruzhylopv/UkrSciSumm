@@ -80,10 +80,7 @@ class DocumentSection:
             self.source_start is None
             or self.page_starts[0] != 0
             or any(type(value) is not int or value < 0 for value in self.page_starts)
-            or any(
-                left >= right
-                for left, right in zip(self.page_starts, self.page_starts[1:])
-            )
+            or any(left >= right for left, right in zip(self.page_starts, self.page_starts[1:]))
         ):
             raise ValueError(
                 "page_starts require source_start and increasing page offsets from zero"
@@ -92,9 +89,7 @@ class DocumentSection:
             type(start) is not int or not 0 <= start < len(self.text)
             for start in self.heading_starts
         ):
-            raise ValueError(
-                "heading_starts must be section-local offsets within the text"
-            )
+            raise ValueError("heading_starts must be section-local offsets within the text")
         paragraphs = (match.end() for match in re.finditer(r"\n[ \t]*\n+", self.text))
         boundaries = sorted({0, len(self.text), *paragraphs, *self.heading_starts})
         blocks = tuple(
@@ -181,14 +176,8 @@ def load_section(
         The section with local blocks and original PDF positions.
     """
     text, page_starts = read_text(Path(pages_path))
-    if (
-        type(start) is not int
-        or type(end) is not int
-        or not 0 <= start < end <= len(text)
-    ):
-        raise ValueError(
-            "Section offsets must select a nonempty interval within the clean text"
-        )
+    if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(text):
+        raise ValueError("Section offsets must select a nonempty interval within the clean text")
     return DocumentSection(
         document_id,
         text[start:end],

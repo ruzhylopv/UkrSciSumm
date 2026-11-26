@@ -64,8 +64,7 @@ class ModelConfig:
         if not isinstance(self.generation, GenerationConfig):
             raise ValueError("generation must be a GenerationConfig")
         if self.max_auto_output_tokens is not None and (
-            type(self.max_auto_output_tokens) is not int
-            or self.max_auto_output_tokens <= 0
+            type(self.max_auto_output_tokens) is not int or self.max_auto_output_tokens <= 0
         ):
             raise ValueError("max_auto_output_tokens must be a positive integer")
 
@@ -83,9 +82,7 @@ def load_model_config(path: str | Path) -> ModelConfig:
         values = tomllib.load(stream)
     generation = values.pop("generation", {})
     if not isinstance(generation, dict):
-        raise ValueError(
-            f"Invalid model configuration {path}: generation must be a table"
-        )
+        raise ValueError(f"Invalid model configuration {path}: generation must be a table")
     if generation.get("max_new_tokens") == "auto":
         generation["max_new_tokens"] = None
     try:

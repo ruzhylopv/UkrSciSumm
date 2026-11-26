@@ -1,0 +1,955 @@
+[
+ {
+  "url": "https://essuir.sumdu.edu.ua/",
+  "api_root": "https://essuir.sumdu.edu.ua/server/api",
+  "dspace_version": "DSpace 8.0",
+  "is_behind_cloudflare": true,
+  "is_challenged": false,
+  "failures": [
+   "https://essuir.sumdu.edu.ua/api: 404 Client Error: Not Found for url: https://essuir.sumdu.edu.ua/api"
+  ]
+ },
+ {
+  "url": "https://dspace.kmf.uz.ua/",
+  "api_root": "https://dspace.kme.org.ua/server/api",
+  "dspace_version": "DSpace 9.2",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.kmf.uz.ua/api: 404 Client Error: Not found for url: https://dspace.kme.org.ua/api"
+  ]
+ },
+ {
+  "url": "https://dglib.nubip.edu.ua/",
+  "api_root": "https://dglib.nubip.edu.ua/server/api",
+  "dspace_version": "DSpace 10.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://dglib.nubip.edu.ua/api: 404 Client Error: Not found for url: https://dglib.nubip.edu.ua/api"
+  ]
+ },
+ {
+  "url": "http://ir.librarynmu.com/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "http://ir.librarynmu.com/api: 404 Client Error:  for url: https://ir.librarynmu.com/api",
+   "http://ir.librarynmu.com/server/api: 404 Client Error:  for url: https://ir.librarynmu.com/server/api"
+  ]
+ },
+ {
+  "url": "https://ir.kneu.edu.ua/",
+  "api_root": "https://ir.kneu.edu.ua/server/api",
+  "dspace_version": "DSpace 7.6",
+  "is_behind_cloudflare": true,
+  "is_challenged": false,
+  "failures": [
+   "https://ir.kneu.edu.ua/api: HTTPSConnectionPool(host='ir.kneu.edu.ua', port=443): Max retries exceeded with url: /api (Caused by ReadTimeoutError(\"HTTPSConnectionPool(host='ir.kneu.edu.ua', port=443): Read timed out. (read timeout=20.0)\"))"
+  ]
+ },
+ {
+  "url": "https://ir.library.knu.ua/",
+  "api_root": "https://ir.library.knu.ua/server/api",
+  "dspace_version": "DSpace 8.2",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://ir.library.knu.ua/api: 404 Client Error: Not Found for url: https://ir.library.knu.ua/api"
+  ]
+ },
+ {
+  "url": "https://api-ir.dpu.edu.ua/",
+  "api_root": "https://api-ir.dpu.edu.ua/server/api",
+  "dspace_version": "DSpace 10.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://api-ir.dpu.edu.ua/api: 404 Client Error: Not Found for url: https://api-ir.dpu.edu.ua/api"
+  ]
+ },
+ {
+  "url": "https://ela.kpi.ua/server",
+  "api_root": "https://ela.kpi.ua/server/api",
+  "dspace_version": "DSpace 7.6.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": []
+ },
+ {
+  "url": "https://cims.fti.dp.ua/j",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://cims.fti.dp.ua/j/api: 404 Client Error: Not Found for url: https://cims.fti.dp.ua/j/api",
+   "https://cims.fti.dp.ua/j/server/api: 404 Client Error: Not Found for url: https://cims.fti.dp.ua/j/server/api",
+   "https://cims.fti.dp.ua/server/api: 404 Client Error: Not Found for url: https://cims.fti.dp.ua/server/api",
+   "https://cims.fti.dp.ua/api: 404 Client Error: Not Found for url: https://cims.fti.dp.ua/api/"
+  ]
+ },
+ {
+  "url": "https://sed.ieu.edu.ua/index.php/sed",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://sed.ieu.edu.ua/index.php/sed/api: 404 Client Error: Not Found for url: https://sed.ieu.edu.ua/index.php/sed/api",
+   "https://sed.ieu.edu.ua/index.php/sed/server/api: 404 Client Error: Not Found for url: https://sed.ieu.edu.ua/index.php/sed/server/api",
+   "https://sed.ieu.edu.ua/server/api: 404 Client Error: Not Found for url: https://sed.ieu.edu.ua/server/api",
+   "https://sed.ieu.edu.ua/api: Expecting value: line 1 column 1 (char 0)"
+  ]
+ },
+ {
+  "url": "https://er.ucu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": true,
+  "is_challenged": true,
+  "failures": [
+   "https://er.ucu.edu.ua/api: 403 Client Error: Forbidden for url: https://er.ucu.edu.ua/api",
+   "https://er.ucu.edu.ua/server/api: 403 Client Error: Forbidden for url: https://er.ucu.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://r2.donnu.edu.ua/",
+  "api_root": "https://r2.donnu.edu.ua/server/api",
+  "dspace_version": "DSpace 7.5",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://r2.donnu.edu.ua/api: 404 Client Error: Not found for url: https://r2.donnu.edu.ua/api"
+  ]
+ },
+ {
+  "url": "https://ir.ugi.edu.ua/",
+  "api_root": "https://ir.ugi.edu.ua/server/api",
+  "dspace_version": "DSpace 7.6.3",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://ir.ugi.edu.ua/api: 404 Client Error: Not found for url: https://ir.ugi.edu.ua/api"
+  ]
+ },
+ {
+  "url": "https://dspace.onu.edu.ua/",
+  "api_root": "https://dspace.onu.edu.ua/server/api",
+  "dspace_version": "DSpace 7.6",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.onu.edu.ua/api: Expecting value: line 1 column 1 (char 0)"
+  ]
+ },
+ {
+  "url": "https://irlykhuml.univer.km.ua/",
+  "api_root": "https://irlykhuml.univer.km.ua/server/api",
+  "dspace_version": "DSpace 10.0",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://irlykhuml.univer.km.ua/api: 404 Client Error: Not found for url: https://irlykhuml.univer.km.ua/api"
+  ]
+ },
+ {
+  "url": "https://dspace.snu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": true,
+  "is_challenged": true,
+  "failures": [
+   "https://dspace.snu.edu.ua/api: 403 Client Error: Forbidden for url: https://dspace.snu.edu.ua/api",
+   "https://dspace.snu.edu.ua/server/api: 403 Client Error: Forbidden for url: https://dspace.snu.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "http://dspace.pdpu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "http://dspace.pdpu.edu.ua/api: 404 Client Error:  for url: http://dspace.pdpu.edu.ua/api",
+   "http://dspace.pdpu.edu.ua/server/api: 404 Client Error:  for url: http://dspace.pdpu.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://eprints.zu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://eprints.zu.edu.ua/api: 404 Client Error: Not Found for url: https://eprints.zu.edu.ua/api",
+   "https://eprints.zu.edu.ua/server/api: 404 Client Error: Not Found for url: https://eprints.zu.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "http://repository.ukd.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": true,
+  "is_challenged": true,
+  "failures": [
+   "http://repository.ukd.edu.ua/api: 403 Client Error: Forbidden for url: http://repository.ukd.edu.ua/api",
+   "http://repository.ukd.edu.ua/server/api: 403 Client Error: Forbidden for url: http://repository.ukd.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://api.dspace.wunu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://api.dspace.wunu.edu.ua/api/core/collections: 500 Server Error: Internal Server Error for url: https://api.dspace.wunu.edu.ua/api/core/collections?size=1",
+   "https://api.dspace.wunu.edu.ua/server/api: 404 Client Error: Not Found for url: https://api.dspace.wunu.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "http://lpc-dspace.org.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "http://lpc-dspace.org.ua/api: 404 Client Error:  for url: http://lpc-dspace.org.ua/api",
+   "http://lpc-dspace.org.ua/server/api: 404 Client Error:  for url: http://lpc-dspace.org.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://elar.khmnu.edu.ua/",
+  "api_root": "https://elar.khmnu.edu.ua/server/api",
+  "dspace_version": "DSpace 7.6",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://elar.khmnu.edu.ua/api: Expecting value: line 1 column 1 (char 0)"
+  ]
+ },
+ {
+  "url": "https://ir.lib.vntu.edu.ua/",
+  "api_root": "https://ir.lib.vntu.edu.ua/server/api",
+  "dspace_version": "DSpace 10.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://ir.lib.vntu.edu.ua/api: 404 Client Error: Not Found for url: https://ir.lib.vntu.edu.ua/api"
+  ]
+ },
+ {
+  "url": "https://dspace.znu.edu.ua/",
+  "api_root": "https://dspace-api.znu.edu.ua/server/api",
+  "dspace_version": "DSpace 9.2",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.znu.edu.ua/api: 404 Client Error: Not found for url: https://dspace.znu.edu.ua/api",
+   "https://dspace.znu.edu.ua/server/api: 500 Server Error: Internal Server Error for url: https://dspace.znu.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "http://dspace.puet.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "http://dspace.puet.edu.ua/api: 404 Client Error: Not Found for url: http://dspace.puet.edu.ua/api",
+   "http://dspace.puet.edu.ua/server/api: 404 Client Error: Not Found for url: http://dspace.puet.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://dspace.bsmu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.bsmu.edu.ua/api: 404 Client Error:  for url: https://dspace.bsmu.edu.ua/api",
+   "https://dspace.bsmu.edu.ua/server/api: 404 Client Error:  for url: https://dspace.bsmu.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://dspace.lvduvs.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": true,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.lvduvs.edu.ua/api: 404 Client Error: Not Found for url: https://dspace.lvduvs.edu.ua/api",
+   "https://dspace.lvduvs.edu.ua/server/api: 404 Client Error: Not Found for url: https://dspace.lvduvs.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://dspace.vnmu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.vnmu.edu.ua/api: 404 Client Error:  for url: https://dspace.vnmu.edu.ua/api",
+   "https://dspace.vnmu.edu.ua/server/api: 404 Client Error:  for url: https://dspace.vnmu.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://journals.nupp.edu.ua/eir",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://journals.nupp.edu.ua/eir/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/eir/api",
+   "https://journals.nupp.edu.ua/eir/server/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/eir/server/api",
+   "https://journals.nupp.edu.ua/server/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/server/api",
+   "https://journals.nupp.edu.ua/api: 403 Client Error: Forbidden for url: http://journals.nupp.edu.ua/api/"
+  ]
+ },
+ {
+  "url": "https://journals.nupp.edu.ua/znp",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://journals.nupp.edu.ua/znp/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/znp/api",
+   "https://journals.nupp.edu.ua/znp/server/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/znp/server/api",
+   "https://journals.nupp.edu.ua/server/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/server/api",
+   "https://journals.nupp.edu.ua/api: 403 Client Error: Forbidden for url: http://journals.nupp.edu.ua/api/"
+  ]
+ },
+ {
+  "url": "https://journals.nupp.edu.ua/sunz",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://journals.nupp.edu.ua/sunz/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/sunz/api",
+   "https://journals.nupp.edu.ua/sunz/server/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/sunz/server/api",
+   "https://journals.nupp.edu.ua/server/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/server/api",
+   "https://journals.nupp.edu.ua/api: 403 Client Error: Forbidden for url: http://journals.nupp.edu.ua/api/"
+  ]
+ },
+ {
+  "url": "https://journals.nupp.edu.ua/oge",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://journals.nupp.edu.ua/oge/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/oge/api",
+   "https://journals.nupp.edu.ua/oge/server/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/oge/server/api",
+   "https://journals.nupp.edu.ua/server/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/server/api",
+   "https://journals.nupp.edu.ua/api: 403 Client Error: Forbidden for url: http://journals.nupp.edu.ua/api/"
+  ]
+ },
+ {
+  "url": "https://journals.nupp.edu.ua/mist",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://journals.nupp.edu.ua/mist/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/mist/api",
+   "https://journals.nupp.edu.ua/mist/server/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/mist/server/api",
+   "https://journals.nupp.edu.ua/server/api: 404 Client Error: Not Found for url: https://journals.nupp.edu.ua/server/api",
+   "https://journals.nupp.edu.ua/api: 403 Client Error: Forbidden for url: http://journals.nupp.edu.ua/api/"
+  ]
+ },
+ {
+  "url": "https://reposit.nupp.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://reposit.nupp.edu.ua/api: Expecting value: line 1 column 1 (char 0)",
+   "https://reposit.nupp.edu.ua/server/api: 404 Client Error: Not Found for url: https://reposit.nupp.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://dspace.uzhnu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": true,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.uzhnu.edu.ua/api: 404 Client Error: Not Found for url: https://dspace.uzhnu.edu.ua/api",
+   "https://dspace.uzhnu.edu.ua/server/api/pid/find: 404 Client Error: Not Found for url: https://dspace.uzhnu.edu.ua/handle/lib/lib%2F51398"
+  ]
+ },
+ {
+  "url": "https://dspace.uzhnu.edu.ua/handle/lib/5242",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": true,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.uzhnu.edu.ua/handle/lib/5242/api: 404 Client Error: Not Found for url: https://dspace.uzhnu.edu.ua/handle/lib/5242/api",
+   "https://dspace.uzhnu.edu.ua/handle/lib/5242/server/api: 404 Client Error: Not Found for url: https://dspace.uzhnu.edu.ua/handle/lib/5242/server/api",
+   "https://dspace.uzhnu.edu.ua/server/api/pid/find: 404 Client Error: Not Found for url: https://dspace.uzhnu.edu.ua/handle/lib/lib%2F51398",
+   "https://dspace.uzhnu.edu.ua/api: 404 Client Error: Not Found for url: https://dspace.uzhnu.edu.ua/api"
+  ]
+ },
+ {
+  "url": "https://eprints.cdu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://eprints.cdu.edu.ua/api: 404 Client Error: Not Found for url: https://eprints.cdu.edu.ua/api",
+   "https://eprints.cdu.edu.ua/server/api: 404 Client Error: Not Found for url: https://eprints.cdu.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://dspace.oneu.edu.ua/",
+  "api_root": "https://dspace.oneu.edu.ua/server/api",
+  "dspace_version": "DSpace 8.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.oneu.edu.ua/api: Expecting value: line 1 column 1 (char 0)"
+  ]
+ },
+ {
+  "url": "https://repo.btu.kharkiv.ua/",
+  "api_root": "https://repo.btu.kharkiv.ua/server/api",
+  "dspace_version": "DSpace 9.0",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://repo.btu.kharkiv.ua/api: 404 Client Error: Not found for url: https://repo.btu.kharkiv.ua/api"
+  ]
+ },
+ {
+  "url": "https://repo.odmu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://repo.odmu.edu.ua/api: 404 Client Error: Not Found for url: https://repo.odmu.edu.ua/api",
+   "https://repo.odmu.edu.ua/server/api: 404 Client Error: Not Found for url: https://repo.odmu.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://er.kai.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://er.kai.edu.ua/api: 404 Client Error: Not Found for url: https://er.kai.edu.ua/api",
+   "https://er.kai.edu.ua/server/api/pid/find: 404 Client Error: Not Found for url: https://er.kai.edu.ua/server/api/pid/find?id=NAU%2F13394"
+  ]
+ },
+ {
+  "url": "https://er.dduvs.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://er.dduvs.edu.ua/api: 404 Client Error:  for url: https://er.dduvs.edu.ua/api",
+   "https://er.dduvs.edu.ua/server/api: 404 Client Error:  for url: https://er.dduvs.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://er.chdtu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": true,
+  "is_challenged": false,
+  "failures": [
+   "https://er.chdtu.edu.ua/api: 404 Client Error: Not Found for url: https://er.chdtu.edu.ua/api",
+   "https://er.chdtu.edu.ua/server/api: 404 Client Error: Not Found for url: https://er.chdtu.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://dspace.krok.edu.ua/",
+  "api_root": "https://dspace.krok.edu.ua/server/api",
+  "dspace_version": "DSpace 10.1",
+  "is_behind_cloudflare": true,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.krok.edu.ua/api: 404 Client Error: Not Found for url: https://dspace.krok.edu.ua/api"
+  ]
+ },
+ {
+  "url": "https://eztuir.ztu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://eztuir.ztu.edu.ua/api: 404 Client Error:  for url: https://eztuir.ztu.edu.ua/api",
+   "https://eztuir.ztu.edu.ua/server/api: 404 Client Error:  for url: https://eztuir.ztu.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "http://dspace.opu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "http://dspace.opu.ua/api: 404 Client Error: Not Found for url: https://dspace.opu.ua/api",
+   "http://dspace.opu.ua/server/api: 404 Client Error: Not Found for url: https://dspace.opu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://aait.op.edu.ua/index.php/journal",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://aait.op.edu.ua/index.php/journal/api: 404 Client Error: Not Found for url: https://aait.od.ua/index.php/journal/api",
+   "https://aait.op.edu.ua/index.php/journal/server/api: 404 Client Error: Not Found for url: https://aait.od.ua/index.php/journal/server/api",
+   "https://aait.op.edu.ua/server/api: 404 Client Error: Not Found for url: https://aait.od.ua/server/api",
+   "https://aait.op.edu.ua/api: 403 Client Error: Forbidden for url: https://aait.od.ua/api/"
+  ]
+ },
+ {
+  "url": "https://hait.op.edu.ua/index.php/journal",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://hait.op.edu.ua/index.php/journal/api: 404 Client Error: Not Found for url: https://hait.od.ua/index.php/journal/api",
+   "https://hait.op.edu.ua/index.php/journal/server/api: 404 Client Error: Not Found for url: https://hait.od.ua/index.php/journal/server/api",
+   "https://hait.op.edu.ua/server/api: 404 Client Error: Not Found for url: https://hait.od.ua/server/api",
+   "https://hait.op.edu.ua/api: 403 Client Error: Forbidden for url: https://hait.od.ua/api/"
+  ]
+ },
+ {
+  "url": "https://pratsi.op.edu.ua/index.php/pratsi",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://pratsi.op.edu.ua/index.php/pratsi/api: 404 Client Error: Not Found for url: https://pratsi.op.edu.ua/index.php/pratsi/api",
+   "https://pratsi.op.edu.ua/index.php/pratsi/server/api: 404 Client Error: Not Found for url: https://pratsi.op.edu.ua/index.php/pratsi/server/api",
+   "https://pratsi.op.edu.ua/server/api: 404 Client Error: Not Found for url: https://pratsi.op.edu.ua/server/api",
+   "https://pratsi.op.edu.ua/api: 403 Client Error: Forbidden for url: https://pratsi.op.edu.ua/api/"
+  ]
+ },
+ {
+  "url": "https://eltecs.op.edu.ua/index.php/journal",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://eltecs.op.edu.ua/index.php/journal/api: 404 Client Error: Not Found for url: https://eltecs.op.edu.ua/index.php/journal/api",
+   "https://eltecs.op.edu.ua/index.php/journal/server/api: 404 Client Error: Not Found for url: https://eltecs.op.edu.ua/index.php/journal/server/api",
+   "https://eltecs.op.edu.ua/server/api: 404 Client Error: Not Found for url: https://eltecs.op.edu.ua/server/api",
+   "https://eltecs.op.edu.ua/api: 403 Client Error: Forbidden for url: https://eltecs.op.edu.ua/api/"
+  ]
+ },
+ {
+  "url": "https://ekhnuir.karazin.ua/",
+  "api_root": "https://ekhnuir.karazin.ua/server/api",
+  "dspace_version": "DSpace 10.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://ekhnuir.karazin.ua/api: 404 Client Error: Not found for url: https://ekhnuir.karazin.ua/api"
+  ]
+ },
+ {
+  "url": "https://repository.kpi.kharkov.ua/",
+  "api_root": "https://repository.kpi.kharkov.ua/server/api",
+  "dspace_version": "DSpace 10.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://repository.kpi.kharkov.ua/api: 404 Client Error: Not found for url: https://repository.kpi.kharkov.ua/api"
+  ]
+ },
+ {
+  "url": "https://eprints.oa.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://eprints.oa.edu.ua/api: 404 Client Error: Not Found for url: https://eprints.oa.edu.ua/api",
+   "https://eprints.oa.edu.ua/server/api: 404 Client Error: Not Found for url: https://eprints.oa.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://repository.hneu.edu.ua/",
+  "api_root": "https://repository.hneu.edu.ua/server/api",
+  "dspace_version": "DSpace 9.2",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://repository.hneu.edu.ua/api: 404 Client Error: Not found for url: https://repository.hneu.edu.ua/api"
+  ]
+ },
+ {
+  "url": "http://lib.osau.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "http://lib.osau.edu.ua/api: 404 Client Error:  for url: http://lib.osau.edu.ua/api",
+   "http://lib.osau.edu.ua/server/api: 404 Client Error:  for url: http://lib.osau.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://irback.e-u.edu.ua/server",
+  "api_root": "https://irback.e-u.edu.ua/server/api",
+  "dspace_version": "DSpace 7.6.3",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": []
+ },
+ {
+  "url": "https://repositary.knuba.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://repositary.knuba.edu.ua/api: 404 Client Error: Not found for url: https://repositary.knuba.edu.ua/api",
+   "https://repositary.knuba.edu.ua/server/api/pid/find: 404 Client Error:  for url: https://repositary.knuba.edu.ua/server/api/pid/find?id=987654321%2F5018"
+  ]
+ },
+ {
+  "url": "https://dspace.oduvs.edu.ua/",
+  "api_root": "https://dspace.oduvs.edu.ua/server/api",
+  "dspace_version": "DSpace 8.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.oduvs.edu.ua/api: Expecting value: line 1 column 1 (char 0)"
+  ]
+ },
+ {
+  "url": "https://ir.stu.cn.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://ir.stu.cn.ua/api: HTTPSConnectionPool(host='ir.stu.cn.ua', port=443): Max retries exceeded with url: /api (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1082)')))"
+  ]
+ },
+ {
+  "url": "https://tst.stu.cn.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://tst.stu.cn.ua/api: HTTPSConnectionPool(host='tst.stu.cn.ua', port=443): Max retries exceeded with url: /api (Caused by ConnectTimeoutError(<HTTPSConnection(host='tst.stu.cn.ua', port=443) at 0x74fac2de51d0>, 'Connection to tst.stu.cn.ua timed out. (connect timeout=20.0)'))"
+  ]
+ },
+ {
+  "url": "https://openarchive.nure.ua/",
+  "api_root": "https://openarchive.nure.ua/server/api",
+  "dspace_version": "DSpace 9.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://openarchive.nure.ua/api: 404 Client Error: Not found for url: https://openarchive.nure.ua/api"
+  ]
+ },
+ {
+  "url": "https://rp.onmu.org.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://rp.onmu.org.ua/api: HTTPSConnectionPool(host='rp.onmu.org.ua', port=443): Max retries exceeded with url: /api (Caused by SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1082)')))"
+  ]
+ },
+ {
+  "url": "https://dspace.univd.edu.ua/",
+  "api_root": "https://dspace.univd.edu.ua/server/api",
+  "dspace_version": "DSpace 10.1",
+  "is_behind_cloudflare": true,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.univd.edu.ua/api: 404 Client Error: Not Found for url: https://dspace.univd.edu.ua/api"
+  ]
+ },
+ {
+  "url": "https://repository.lvet.edu.ua/",
+  "api_root": "https://repository.lvet.edu.ua/server/api",
+  "dspace_version": "DSpace 9.4",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://repository.lvet.edu.ua/api: Expecting value: line 1 column 1 (char 0)"
+  ]
+ },
+ {
+  "url": "https://dspace.chnu.edu.ua/",
+  "api_root": "https://dspace.chnu.edu.ua/server/api",
+  "dspace_version": "DSpace 10.0",
+  "is_behind_cloudflare": true,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.chnu.edu.ua/api: 404 Client Error: Not Found for url: https://dspace.chnu.edu.ua/api"
+  ]
+ },
+ {
+  "url": "https://sci.ldubgd.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": true,
+  "is_challenged": false,
+  "failures": [
+   "https://sci.ldubgd.edu.ua/api: 404 Client Error: Not Found for url: https://sci.ldubgd.edu.ua/api",
+   "https://sci.ldubgd.edu.ua/server/api: 404 Client Error: Not Found for url: https://sci.ldubgd.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://rep.dnuvs.ukr.education/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://rep.dnuvs.ukr.education/api: HTTPSConnectionPool(host='rep.dnuvs.ukr.education', port=443): Max retries exceeded with url: /api (Caused by ConnectTimeoutError(<HTTPSConnection(host='rep.dnuvs.ukr.education', port=443) at 0x74fae710bc50>, 'Connection to rep.dnuvs.ukr.education timed out. (connect timeout=20.0)'))"
+  ]
+ },
+ {
+  "url": "https://dspace.onua.edu.ua/",
+  "api_root": "https://dspace.onua.edu.ua/server/api",
+  "dspace_version": "DSpace 9.3",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.onua.edu.ua/api: Expecting value: line 1 column 1 (char 0)"
+  ]
+ },
+ {
+  "url": "https://repository.sspu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://repository.sspu.edu.ua/api: HTTPSConnectionPool(host='repository.sspu.edu.ua', port=443): Max retries exceeded with url: /api (Caused by ConnectTimeoutError(<HTTPSConnection(host='repository.sspu.edu.ua', port=443) at 0x74fae710b4d0>, 'Connection to repository.sspu.edu.ua timed out. (connect timeout=20.0)'))"
+  ]
+ },
+ {
+  "url": "https://repository.tdmu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": true,
+  "is_challenged": false,
+  "failures": [
+   "https://repository.tdmu.edu.ua/api: 404 Client Error: Not Found for url: https://repository.tdmu.edu.ua/api",
+   "https://repository.tdmu.edu.ua/server/api: 404 Client Error: Not Found for url: https://repository.tdmu.edu.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://ojs.tdmu.edu.ua/ijmr/uk",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": true,
+  "is_challenged": false,
+  "failures": [
+   "https://ojs.tdmu.edu.ua/ijmr/uk/api: 404 Client Error: Not Found for url: https://ojs.tdmu.edu.ua/ijmr/uk/api",
+   "https://ojs.tdmu.edu.ua/ijmr/uk/server/api: 404 Client Error: Not Found for url: https://ojs.tdmu.edu.ua/ijmr/uk/server/api",
+   "https://ojs.tdmu.edu.ua/server/api: 404 Client Error: Not Found for url: https://ojs.tdmu.edu.ua/server/api",
+   "https://ojs.tdmu.edu.ua/api: 404 Client Error: Not Found for url: https://ojs.tdmu.edu.ua/api/"
+  ]
+ },
+ {
+  "url": "https://dspace.pnpu.edu.ua/",
+  "api_root": "https://dspace.pnpu.edu.ua/server/api",
+  "dspace_version": "DSpace 9.0-rc1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.pnpu.edu.ua/api: Expecting value: line 1 column 1 (char 0)"
+  ]
+ },
+ {
+  "url": "https://lib.iitta.gov.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://lib.iitta.gov.ua/api: 404 Client Error: Not Found for url: https://lib.iitta.gov.ua/api",
+   "https://lib.iitta.gov.ua/server/api: 404 Client Error: Not Found for url: https://lib.iitta.gov.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://dspace.lfi-naas.org.ua/",
+  "api_root": "https://dspace.lfi-naas.org.ua/server/api",
+  "dspace_version": "DSpace 10.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.lfi-naas.org.ua/api: 404 Client Error: Not found for url: https://dspace.lfi-naas.org.ua/api"
+  ]
+ },
+ {
+  "url": "https://nasu-periodicals.org.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://nasu-periodicals.org.ua/api: Expecting value: line 1 column 1 (char 0)",
+   "https://nasu-periodicals.org.ua/server/api: 500 Server Error: Internal Server Error for url: https://nasu-periodicals.org.ua/server/api"
+  ]
+ },
+ {
+  "url": "https://dspace.ivpz.kh.ua/",
+  "api_root": "https://dspace.ivpz.kh.ua/server/api",
+  "dspace_version": "DSpace 10.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.ivpz.kh.ua/api: 404 Client Error: Not found for url: https://dspace.ivpz.kh.ua/api"
+  ]
+ },
+ {
+  "url": "https://dspace.nncise.org.ua/",
+  "api_root": "https://dspace.nncise.org.ua/server/api",
+  "dspace_version": "DSpace 10.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.nncise.org.ua/api: 404 Client Error: Not found for url: https://dspace.nncise.org.ua/api"
+  ]
+ },
+ {
+  "url": "https://elar-kingu.kyiv.ua/",
+  "api_root": "https://elar-kingu.kyiv.ua/server/api",
+  "dspace_version": "DSpace 10.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://elar-kingu.kyiv.ua/api: 404 Client Error: Not found for url: https://elar-kingu.kyiv.ua/api"
+  ]
+ },
+ {
+  "url": "https://archive.sytenko.org.ua/",
+  "api_root": "https://archive.sytenko.org.ua/server/api",
+  "dspace_version": "DSpace 10.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://archive.sytenko.org.ua/api: 404 Client Error: Not found for url: https://archive.sytenko.org.ua/api"
+  ]
+ },
+ {
+  "url": "https://plr.nlu.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://plr.nlu.edu.ua/api: HTTPSConnectionPool(host='plr.nlu.edu.ua', port=443): Max retries exceeded with url: /api (Caused by ConnectTimeoutError(<HTTPSConnection(host='plr.nlu.edu.ua', port=443) at 0x74fae7108410>, 'Connection to plr.nlu.edu.ua timed out. (connect timeout=20.0)'))"
+  ]
+ },
+ {
+  "url": "http://pd.ipiend.gov.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "http://pd.ipiend.gov.ua/api: HTTPConnectionPool(host='pd.ipiend.gov.ua', port=80): Max retries exceeded with url: /api (Caused by ConnectTimeoutError(<HTTPConnection(host='pd.ipiend.gov.ua', port=80) at 0x74fae7119370>, 'Connection to pd.ipiend.gov.ua timed out. (connect timeout=20.0)'))"
+  ]
+ },
+ {
+  "url": "https://themilitaryscience.com/index.php/journal",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": true,
+  "is_challenged": true,
+  "failures": [
+   "https://themilitaryscience.com/index.php/journal/api: 403 Client Error: Forbidden for url: https://themilitaryscience.com/index.php/journal/api",
+   "https://themilitaryscience.com/index.php/journal/server/api: 403 Client Error: Forbidden for url: https://themilitaryscience.com/index.php/journal/server/api",
+   "https://themilitaryscience.com/server/api: 403 Client Error: Forbidden for url: https://themilitaryscience.com/server/api",
+   "https://themilitaryscience.com/api: 403 Client Error: Forbidden for url: https://themilitaryscience.com/api"
+  ]
+ },
+ {
+  "url": "https://ee.zp.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://ee.zp.edu.ua/api: HTTPSConnectionPool(host='ee.zp.edu.ua', port=443): Max retries exceeded with url: /api (Caused by ConnectTimeoutError(<HTTPSConnection(host='ee.zp.edu.ua', port=443) at 0x74fae710a350>, 'Connection to ee.zp.edu.ua timed out. (connect timeout=20.0)'))"
+  ]
+ },
+ {
+  "url": "https://ric.zp.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://ric.zp.edu.ua/api: HTTPSConnectionPool(host='ric.zp.edu.ua', port=443): Max retries exceeded with url: /api (Caused by ConnectTimeoutError(<HTTPSConnection(host='ric.zp.edu.ua', port=443) at 0x74fae710a850>, 'Connection to ric.zp.edu.ua timed out. (connect timeout=20.0)'))"
+  ]
+ },
+ {
+  "url": "http://eree.khpi.edu.ua/",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "http://eree.khpi.edu.ua/api: HTTPConnectionPool(host='eree.khpi.edu.ua', port=80): Max retries exceeded with url: /api (Caused by ConnectTimeoutError(<HTTPConnection(host='eree.khpi.edu.ua', port=80) at 0x74fae72a3350>, 'Connection to eree.khpi.edu.ua timed out. (connect timeout=20.0)'))"
+  ]
+ },
+ {
+  "url": "https://praci.vntu.edu.ua/index.php/praci",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://praci.vntu.edu.ua/index.php/praci/api: 404 Client Error: Not Found for url: https://praci.vntu.edu.ua/index.php/praci/api",
+   "https://praci.vntu.edu.ua/index.php/praci/server/api: 404 Client Error: Not Found for url: https://praci.vntu.edu.ua/index.php/praci/server/api",
+   "https://praci.vntu.edu.ua/server/api: 404 Client Error: Not Found for url: https://praci.vntu.edu.ua/server/api",
+   "https://praci.vntu.edu.ua/api: Expecting value: line 1 column 1 (char 0)"
+  ]
+ },
+ {
+  "url": "http://praci.vntu.edu.ua/index.php/praci",
+  "api_root": null,
+  "dspace_version": null,
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "http://praci.vntu.edu.ua/index.php/praci/api: 404 Client Error: Not Found for url: https://praci.vntu.edu.ua/index.php/praci/api",
+   "http://praci.vntu.edu.ua/index.php/praci/server/api: 404 Client Error: Not Found for url: https://praci.vntu.edu.ua/index.php/praci/server/api",
+   "http://praci.vntu.edu.ua/server/api: 404 Client Error: Not Found for url: https://praci.vntu.edu.ua/server/api",
+   "http://praci.vntu.edu.ua/api: Expecting value: line 1 column 1 (char 0)"
+  ]
+ },
+ {
+  "url": "https://dspace.nfe.org.ua/",
+  "api_root": "https://dspace.nfe.org.ua/server/api",
+  "dspace_version": "DSpace 10.1",
+  "is_behind_cloudflare": false,
+  "is_challenged": false,
+  "failures": [
+   "https://dspace.nfe.org.ua/api: 404 Client Error: Not found for url: https://dspace.nfe.org.ua/api"
+  ]
+ }
+]

@@ -129,12 +129,8 @@ def create_dataset(examples: Iterable[TrainingExample]) -> Any:
         A datasets.Dataset with string columns for every canonical field.
     """
     datasets = importlib.import_module("datasets")
-    features = datasets.Features(
-        {name: datasets.Value("string") for name in EXAMPLE_FIELDS}
-    )
-    return datasets.Dataset.from_list(
-        [asdict(example) for example in examples], features=features
-    )
+    features = datasets.Features({name: datasets.Value("string") for name in EXAMPLE_FIELDS})
+    return datasets.Dataset.from_list([asdict(example) for example in examples], features=features)
 
 
 def is_map_style(dataset: Any) -> bool:
@@ -176,9 +172,7 @@ def format_record(
         ) from error
     prompt = section_summary_messages(example.source, prompt_version)
     return {
-        "prompt": [
-            {"role": message.role, "content": message.content} for message in prompt
-        ],
+        "prompt": [{"role": message.role, "content": message.content} for message in prompt],
         "completion": [{"role": "assistant", "content": example.summary}],
     }
 
@@ -200,9 +194,7 @@ def prepare_split(dataset: Any, prompt_version: str) -> Any:
     if columns is not None:
         missing = [name for name in REQUIRED_FIELDS if name not in columns]
         if missing:
-            raise DatasetValidationError(
-                f"Dataset is missing required columns {missing}"
-            )
+            raise DatasetValidationError(f"Dataset is missing required columns {missing}")
         reserved = sorted(RESERVED_COLUMNS & set(columns))
         if reserved:
             raise DatasetValidationError(
@@ -230,9 +222,7 @@ def hash_records(dataset: Any) -> str:
     columns = [name for name in EXAMPLE_FIELDS if name in dataset.column_names]
     for batch in dataset.select_columns(columns).iter(batch_size=1000):
         for values in zip(*(batch[name] for name in columns)):
-            digest.update(
-                json.dumps(dict(zip(columns, values)), ensure_ascii=False).encode()
-            )
+            digest.update(json.dumps(dict(zip(columns, values)), ensure_ascii=False).encode())
             digest.update(b"\n")
     return digest.hexdigest()
 
@@ -272,8 +262,7 @@ def check_split_separation(train_dataset: Any, eval_dataset: Any) -> None:
         logger.info("Skipping split overlap checks for streaming datasets")
         return
     shared_examples = sorted(
-        _column_values(train_dataset, "example_id")
-        & _column_values(eval_dataset, "example_id")
+        _column_values(train_dataset, "example_id") & _column_values(eval_dataset, "example_id")
     )
     if shared_examples:
         raise DatasetValidationError(
@@ -287,8 +276,7 @@ def check_split_separation(train_dataset: Any, eval_dataset: Any) -> None:
             "and validation splits; keep each section in one split"
         )
     shared_documents = sorted(
-        _column_values(train_dataset, "document_id")
-        & _column_values(eval_dataset, "document_id")
+        _column_values(train_dataset, "document_id") & _column_values(eval_dataset, "document_id")
     )
     if shared_documents:
         logger.warning(

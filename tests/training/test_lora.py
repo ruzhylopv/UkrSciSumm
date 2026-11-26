@@ -15,16 +15,11 @@ def test_gemma3_lora_is_scoped_to_the_language_decoder(
     make_gemma3: Callable[[], Any],
 ) -> None:
     """Adapt every decoder projection, freeze vision and base weights, and count them."""
-    config = AdapterConfig(
-        r=4, lora_alpha=8, lora_dropout=0.1, init_lora_weights="gaussian"
-    )
+    config = AdapterConfig(r=4, lora_alpha=8, lora_dropout=0.1, init_lora_weights="gaussian")
     model, report = attach_lora(make_gemma3(), config, revision="commit-1")
     assert report.decoder_prefix == "model.language_model"
     assert len(report.adapted_modules) == 14
-    assert all(
-        name.startswith("model.language_model.layers.")
-        for name in report.adapted_modules
-    )
+    assert all(name.startswith("model.language_model.layers.") for name in report.adapted_modules)
     base = model.get_base_model()
     trainable = [name for name, p in base.named_parameters() if p.requires_grad]
     assert trainable and all(".lora_A." in n or ".lora_B." in n for n in trainable)
@@ -75,9 +70,7 @@ def test_causal_language_models_use_their_base_decoder() -> None:
         num_key_value_heads=1,
     )
     with torch.device("meta"):
-        model, report = attach_lora(
-            transformers.LlamaForCausalLM(config), AdapterConfig(r=2)
-        )
+        model, report = attach_lora(transformers.LlamaForCausalLM(config), AdapterConfig(r=2))
     assert report.decoder_prefix == "model"
     assert len(report.adapted_modules) == 7
     assert report.trainable_parameters > 0

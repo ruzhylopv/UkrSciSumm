@@ -74,9 +74,7 @@ def _scope(prefix: str) -> str:
     return f"{prefix}." if prefix else ""
 
 
-def build_target_pattern(
-    model: Any, target_modules: tuple[str, ...]
-) -> tuple[str, str]:
+def build_target_pattern(model: Any, target_modules: tuple[str, ...]) -> tuple[str, str]:
     """Build a PEFT target expression restricted to linear projections of the decoder.
 
     Fail when any configured name matches no linear layer inside the decoder, so a
@@ -107,9 +105,7 @@ def build_target_pattern(
     return prefix, rf"{re.escape(scope)}(?:.*\.)?(?:{names})"
 
 
-def inspect_adapter(
-    model: Any, decoder_prefix: str, target_pattern: str
-) -> AdapterReport:
+def inspect_adapter(model: Any, decoder_prefix: str, target_pattern: str) -> AdapterReport:
     """Verify that only decoder adapter parameters are trainable and measure the adapter.
 
     Fail when no module was adapted, when an adapted module lies outside the decoder, or
@@ -127,9 +123,7 @@ def inspect_adapter(
     base = model.get_base_model()
     scope = _scope(decoder_prefix)
     adapted = tuple(
-        name
-        for name, module in base.named_modules()
-        if isinstance(module, tuners.BaseTunerLayer)
+        name for name, module in base.named_modules() if isinstance(module, tuners.BaseTunerLayer)
     )
     if not adapted:
         raise ValueError("LoRA attachment adapted no modules")
@@ -137,14 +131,11 @@ def inspect_adapter(
     if outside:
         raise ValueError(f"LoRA adapted modules outside the decoder: {outside[:10]}")
     parameters = dict(base.named_parameters())
-    trainable = [
-        name for name, parameter in parameters.items() if parameter.requires_grad
-    ]
+    trainable = [name for name, parameter in parameters.items() if parameter.requires_grad]
     unexpected = [
         name
         for name in trainable
-        if not name.startswith(scope)
-        or not (".lora_" in name or name.endswith(".base_layer.bias"))
+        if not name.startswith(scope) or not (".lora_" in name or name.endswith(".base_layer.bias"))
     ]
     if not trainable or unexpected:
         raise ValueError(

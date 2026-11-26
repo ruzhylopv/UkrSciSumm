@@ -207,15 +207,12 @@ def describe_distribution(sft_trainer: Any) -> dict[str, object]:
     }
 
 
-def _validate_inputs(
-    config: TrainingConfig, train_dataset: Any, eval_dataset: Any | None
-) -> None:
+def _validate_inputs(config: TrainingConfig, train_dataset: Any, eval_dataset: Any | None) -> None:
     method = config.training.method
     artifact_dir = Path(config.training.output_dir) / ARTIFACT_DIRECTORIES[method]
     if artifact_dir.exists():
         raise FileExistsError(
-            f"{artifact_dir} already contains a final {method} artifact; "
-            "choose a new output_dir"
+            f"{artifact_dir} already contains a final {method} artifact; " "choose a new output_dir"
         )
     if not is_map_style(train_dataset) and config.training.max_steps is None:
         raise ValueError("Streaming training datasets require max_steps")
@@ -256,9 +253,7 @@ def _build_metadata(
         },
         "prompt": {
             "version": options.prompt_version,
-            "sha256": sha256(
-                section_summary_template(options.prompt_version).encode()
-            ).hexdigest(),
+            "sha256": sha256(section_summary_template(options.prompt_version).encode()).hexdigest(),
         },
         "data": data,
         "batch": {
@@ -343,11 +338,7 @@ class SupervisedTrainer:
         ]
         if not logged:
             return self.sft_trainer.evaluate()
-        return {
-            name: value
-            for name, value in logged[-1].items()
-            if name.startswith("eval_")
-        }
+        return {name: value for name, value in logged[-1].items() if name.startswith("eval_")}
 
     def _export(self, artifact_dir: Path) -> None:
         if self.sft_trainer.is_fsdp_enabled:
@@ -364,18 +355,14 @@ class SupervisedTrainer:
                 "peak_memory_allocated_bytes": None,
             }
         torch = importlib.import_module("torch")
-        peak = torch.tensor(
-            [torch.cuda.max_memory_allocated()], device=accelerator.device
-        )
+        peak = torch.tensor([torch.cuda.max_memory_allocated()], device=accelerator.device)
         return {
             "train_runtime_seconds": runtime,
             "gpu_hours": runtime * self.sft_trainer.args.world_size / 3600,
             "peak_memory_allocated_bytes": accelerator.gather(peak).tolist(),
         }
 
-    def train(
-        self, resume_from_checkpoint: str | Path | bool | None = None
-    ) -> TrainingResult:
+    def train(self, resume_from_checkpoint: str | Path | bool | None = None) -> TrainingResult:
         """Run training, then save the final artifact, metrics, and run metadata.
 
         Resuming requires a trainer checkpoint with model, optimizer, scheduler, and RNG
@@ -493,9 +480,7 @@ def create_sft_trainer(
     options = config.training
     formatted_train = prepare_split(train_dataset, options.prompt_version)
     formatted_eval = (
-        prepare_split(eval_dataset, options.prompt_version)
-        if eval_dataset is not None
-        else None
+        prepare_split(eval_dataset, options.prompt_version) if eval_dataset is not None else None
     )
     sft_config = build_sft_config(config, eval_dataset is not None)
     if sft_config.n_gpu > 1:

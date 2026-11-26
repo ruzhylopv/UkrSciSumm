@@ -28,9 +28,7 @@ class Counter:
 
 def test_budget_includes_template_output_and_safety_margin() -> None:
     """Apply both operational caps after reserving output and safety tokens."""
-    config = SummarizationConfig(
-        max_context_tokens=80, max_input_tokens=60, safety_margin_tokens=5
-    )
+    config = SummarizationConfig(max_context_tokens=80, max_input_tokens=60, safety_margin_tokens=5)
     planner = BudgetPlanner(Counter(), config)
     budget = planner.measure((Message("user", "x" * 40),), 25)
     assert budget.prompt_tokens == 50
@@ -44,9 +42,7 @@ def test_budget_includes_template_output_and_safety_margin() -> None:
 def test_document_preserves_structure_and_source_offsets(tmp_path: Path) -> None:
     """Reuse the silver page join and global offsets without whitespace normalization."""
     path = tmp_path / "pages.jsonl"
-    path.write_text(
-        '{"page":1,"text":"Вступ\\n\\nМетод"}\n{"page":2,"text":"Результат 3 %"}\n'
-    )
+    path.write_text('{"page":1,"text":"Вступ\\n\\nМетод"}\n{"page":2,"text":"Результат 3 %"}\n')
     section = load_section(path, 7, 26, "doc:2", heading_starts=(7,))
     assert section.text == "Метод\nРезультат 3 %"
     assert section.source_start == 7

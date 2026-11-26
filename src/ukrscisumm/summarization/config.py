@@ -77,6 +77,4 @@ def load_summarization_config(path: str | Path) -> SummarizationConfig:
     try:
         return SummarizationConfig(**values)
     except (TypeError, ValueError) as error:
-        raise ValueError(
-            f"Invalid summarization configuration {path}: {error}"
-        ) from error
+        raise ValueError(f"Invalid summarization configuration {path}: {error}") from error

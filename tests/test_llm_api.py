@@ -42,9 +42,7 @@ def test_message_rejects_unknown_role() -> None:
         Message(role=role, content="text")
 
 
-@pytest.mark.parametrize(
-    "messages", [[], ["text"], [{"role": "user", "content": "text"}]]
-)
+@pytest.mark.parametrize("messages", [[], ["text"], [{"role": "user", "content": "text"}]])
 def test_conversation_rejects_unstructured_or_empty_input(messages: list[Any]) -> None:
     """Require nonempty structured conversations."""
     with pytest.raises(ValueError, match="messages|Message"):
@@ -183,9 +181,7 @@ sys.meta_path.insert(0, RejectRuntime())
 from ukrscisumm.llm import create_llm, load_model_config
 backend = create_llm(load_model_config('config/lapa.toml'))
 """
-    result = subprocess.run(
-        [sys.executable, "-c", source], capture_output=True, text=True
-    )
+    result = subprocess.run([sys.executable, "-c", source], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 
 

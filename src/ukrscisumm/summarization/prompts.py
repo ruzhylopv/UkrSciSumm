@@ -46,9 +46,7 @@ def section_summary_messages(document: str, version: str) -> tuple[Message, ...]
     Returns:
         A single user message for native chat formatting.
     """
-    return (
-        Message("user", section_summary_template(version).format(document=document)),
-    )
+    return (Message("user", section_summary_template(version).format(document=document)),)
 
 
 def source_fragments(

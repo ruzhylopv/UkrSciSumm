@@ -74,9 +74,7 @@ def test_script_uses_common_api_and_configuration(
     assert settings.dtype == "float32"
     assert settings.generation.max_new_tokens == 16
     backend.load.assert_called_once()
-    assert backend.generate.call_args.args[0] == [
-        Message("user", "Відповідай коротко.")
-    ]
+    assert backend.generate.call_args.args[0] == [Message("user", "Відповідай коротко.")]
     assert "Українська відповідь." in capsys.readouterr().out
 
 
@@ -85,9 +83,7 @@ def test_script_accepts_automatic_token_budget(
 ) -> None:
     """Let the CLI select an automatic budget independently of its configured default."""
     backend = MagicMock()
-    backend.generate.return_value = GenerationResult(
-        "Відповідь.", "fake", max_new_tokens=28
-    )
+    backend.generate.return_value = GenerationResult("Відповідь.", "fake", max_new_tokens=28)
     factory = MagicMock(return_value=backend)
     monkeypatch.setitem(script["main"].__globals__, "create_llm", factory)
     assert script["main"](["--run-model", "--max-new-tokens", "auto"]) == 0
@@ -103,9 +99,7 @@ def test_script_rejects_empty_or_prompt_echo_completions(
     """Make the opt-in smoke check fail on empty or unsliced completions."""
     backend = MagicMock()
     backend.generate.return_value = GenerationResult(text, "fake")
-    monkeypatch.setitem(
-        script["main"].__globals__, "create_llm", lambda config: backend
-    )
+    monkeypatch.setitem(script["main"].__globals__, "create_llm", lambda config: backend)
     assert script["main"](["--run-model"]) == 1
 
 
@@ -117,9 +111,7 @@ def test_script_reports_load_errors(
     """Return an actionable failure status for inaccessible dependencies or hardware."""
     backend = MagicMock()
     backend.load.side_effect = ModelLoadError("CUDA unavailable")
-    monkeypatch.setitem(
-        script["main"].__globals__, "create_llm", lambda config: backend
-    )
+    monkeypatch.setitem(script["main"].__globals__, "create_llm", lambda config: backend)
     assert script["main"](["--run-model"]) == 1
     assert "CUDA unavailable" in capsys.readouterr().out
     backend.generate.assert_not_called()

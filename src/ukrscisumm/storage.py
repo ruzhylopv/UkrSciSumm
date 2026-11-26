@@ -34,37 +34,43 @@ def load_json_if_exists(path: Path) -> Any:
 
 
 def save_json(path: Path, data: Any) -> None:
-    """Write data as indented UTF-8 JSON, creating parent folders; pydantic models are dumped.
+    """Write data as indented UTF-8 JSON, creating parent folders, atomically; pydantic models
+    are dumped.
 
     Args:
         path: Target file.
         data: JSON-serializable data, possibly holding pydantic models.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as file:
-        json.dump(data, file, ensure_ascii=False, indent=1, default=to_jsonable_python)
+    text = json.dumps(data, ensure_ascii=False, indent=1, default=to_jsonable_python)
+    write_text(path, text)
 
 
 def write_text(path: Path, text: str) -> None:
-    """Write a UTF-8 text file, creating parent folders.
+    """Write a UTF-8 text file, creating parent folders. The text goes to a temporary file that
+    replaces the target, so an interrupted write never leaves a partial file behind.
 
     Args:
         path: Target file.
         text: File content.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(text, encoding="utf-8")
+    temporary.replace(path)
 
 
-def write_pages(path: Path, pages: list[str]) -> None:
+def write_pages(path: Path, pages: list[str], fields: list[dict[str, Any]] | None = None) -> None:
     """Write page texts as JSONL, one {"page": n, "text": ...} line per page, numbered from 1.
 
     Args:
         path: Target file.
         pages: Page texts in PDF order.
+        fields: More keys per page, in the same order, appended after the text.
     """
+    extra = fields or [{} for _ in pages]
     lines = [
-        json.dumps({"page": n, "text": text}, ensure_ascii=False) for n, text in enumerate(pages, 1)
+        json.dumps({"page": n, "text": text, **more}, ensure_ascii=False)
+        for n, (text, more) in enumerate(zip(pages, extra, strict=True), 1)
     ]
     write_text(path, "".join(f"{line}\n" for line in lines))
 

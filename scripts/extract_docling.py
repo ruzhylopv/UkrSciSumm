@@ -23,9 +23,7 @@ def main() -> int:
     parser.add_argument("--first-page", type=int, required=True)
     parser.add_argument("--last-page", type=int, required=True)
     parser.add_argument("--device", default="auto")
-    parser.add_argument(
-        "--ocr", action="store_true", help="Enable full-page OCR as well"
-    )
+    parser.add_argument("--ocr", action="store_true", help="Enable full-page OCR as well")
     args = parser.parse_args()
     logging.basicConfig(
         level=logging.INFO,

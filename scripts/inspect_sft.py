@@ -59,9 +59,7 @@ def inspect_structure(
     arguments = parse_args(argv)
     config = load_training_config(arguments.config)
     if arguments.model_id is not None:
-        config = replace(
-            config, model=replace(config.model, model_id=arguments.model_id)
-        )
+        config = replace(config, model=replace(config.model, model_id=arguments.model_id))
     torch = importlib.import_module("torch")
     transformers = importlib.import_module("transformers")
     checkpoint = transformers.AutoConfig.from_pretrained(

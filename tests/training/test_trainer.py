@@ -79,9 +79,7 @@ def build_config(
     )
 
 
-def build_examples(
-    prefix: str, count: int = 3, sources: tuple[str, ...] = SOURCES
-) -> Any:
+def build_examples(prefix: str, count: int = 3, sources: tuple[str, ...] = SOURCES) -> Any:
     """Build a small canonical dataset with document identifiers."""
     return create_dataset(
         TrainingExample(
@@ -104,9 +102,7 @@ class TrainedRun:
     initial_base: dict[str, Any]
 
 
-def train_tiny_run(
-    checkpoint: Path, output_dir: Path, method: str, initial: Any
-) -> TrainedRun:
+def train_tiny_run(checkpoint: Path, output_dir: Path, method: str, initial: Any) -> TrainedRun:
     """Train a tiny model for two optimizer steps with per-step validation."""
     trainer = create_sft_trainer(
         build_config(checkpoint, output_dir, method, eval_steps=1),
@@ -145,8 +141,7 @@ def full_run(
         tmp_path_factory.mktemp("run") / "full",
         "full",
         lambda model: {
-            name: parameter.detach().clone()
-            for name, parameter in model.named_parameters()
+            name: parameter.detach().clone() for name, parameter in model.named_parameters()
         },
     )
 
@@ -179,22 +174,14 @@ def test_invalid_runs_are_rejected_before_model_loading(
 
     monkeypatch.setattr(module, "load_training_model", reject_loading)
     stream = build_examples("train").to_iterable_dataset()
-    config = build_config(
-        tmp_path, tmp_path / "run", max_steps=None, num_train_epochs=1.0
-    )
+    config = build_config(tmp_path, tmp_path / "run", max_steps=None, num_train_epochs=1.0)
     with pytest.raises(ValueError, match="max_steps"):
         create_lora_trainer(config, stream)
-    monkeypatch.setattr(
-        module, "build_sft_config", lambda *args: SimpleNamespace(n_gpu=4)
-    )
+    monkeypatch.setattr(module, "build_sft_config", lambda *args: SimpleNamespace(n_gpu=4))
     with pytest.raises(RuntimeError, match="torchrun"):
-        create_lora_trainer(
-            build_config(tmp_path, tmp_path / "run"), build_examples("t")
-        )
+        create_lora_trainer(build_config(tmp_path, tmp_path / "run"), build_examples("t"))
     with pytest.raises(ValueError, match="create_sft_trainer"):
-        create_lora_trainer(
-            build_config(tmp_path, tmp_path / "run", "full"), build_examples("t")
-        )
+        create_lora_trainer(build_config(tmp_path, tmp_path / "run", "full"), build_examples("t"))
 
 
 def test_prompt_is_masked_and_completion_with_end_of_turn_is_supervised(
@@ -204,9 +191,7 @@ def test_prompt_is_masked_and_completion_with_end_of_turn_is_supervised(
     processor = transformers.AutoProcessor.from_pretrained(
         trained_run.checkpoint, local_files_only=True
     )
-    backend = HuggingFaceBackend(
-        ModelConfig(str(trained_run.checkpoint), local_files_only=True)
-    )
+    backend = HuggingFaceBackend(ModelConfig(str(trained_run.checkpoint), local_files_only=True))
     backend.prepare_tokenizer()
     prepared = trained_run.trainer.sft_trainer.train_dataset
     for index, row in enumerate(prepared):
@@ -227,13 +212,9 @@ def test_prompt_is_masked_and_completion_with_end_of_turn_is_supervised(
         assert input_ids[:prompt_tokens] == list(inference_prompt)
         assert labels[:prompt_tokens] == [IGNORE_INDEX] * prompt_tokens
         assert labels[prompt_tokens:] == input_ids[prompt_tokens:]
-        assert processor.decode(input_ids[prompt_tokens:]) == (
-            f"{SUMMARIES[index]}<end_of_turn>\n"
-        )
+        assert processor.decode(input_ids[prompt_tokens:]) == (f"{SUMMARIES[index]}<end_of_turn>\n")
         assert input_ids.count(processor.tokenizer.bos_token_id) == 1
-    short, long = sorted(
-        (prepared[0], prepared[1]), key=lambda row: len(row["input_ids"])
-    )
+    short, long = sorted((prepared[0], prepared[1]), key=lambda row: len(row["input_ids"]))
     batch = trained_run.trainer.sft_trainer.data_collator([short, long])
     padding = len(long["input_ids"]) - len(short["input_ids"])
     assert padding > 0
@@ -274,8 +255,7 @@ def test_optimizer_updates_only_adapter_weights(trained_run: TrainedRun) -> None
     base = model.get_base_model()
     current = dict(base.named_parameters())
     assert all(
-        torch.equal(current[name], value)
-        for name, value in trained_run.initial_base.items()
+        torch.equal(current[name], value) for name, value in trained_run.initial_base.items()
     )
     assert any("vision_tower" in name for name in trained_run.initial_base)
     lora_b = [p for name, p in base.named_parameters() if "lora_B" in name]
@@ -334,9 +314,7 @@ def test_saved_adapter_runs_through_existing_inference_backend(
     assert result.output_tokens is not None and 0 < result.output_tokens <= 4
     foreign = tmp_path / "adapter_config.json"
     adapter_config = json.loads(Path(adapter_dir, "adapter_config.json").read_text())
-    foreign.write_text(
-        json.dumps({**adapter_config, "base_model_name_or_path": "org/x"})
-    )
+    foreign.write_text(json.dumps({**adapter_config, "base_model_name_or_path": "org/x"}))
     with pytest.raises(ModelLoadError, match="org/x"):
         HuggingFaceBackend(replace(settings, adapter_path=str(tmp_path))).load()
 
@@ -347,9 +325,7 @@ def test_resume_requires_trainer_checkpoint_state(
 ) -> None:
     """Resume model, optimizer, and scheduler state from trainer checkpoints on request."""
     output_dir = tmp_path / "run"
-    config = build_config(
-        gemma3_checkpoint, output_dir, method, save_steps=1, max_steps=2
-    )
+    config = build_config(gemma3_checkpoint, output_dir, method, save_steps=1, max_steps=2)
     create_sft_trainer(config, build_examples("train")).sft_trainer.train()
     checkpoint = output_dir / "checkpoint-2"
     assert {"optimizer.pt", "scheduler.pt", "trainer_state.json"} <= {
@@ -374,14 +350,10 @@ def test_full_fine_tuning_updates_language_weights_and_freezes_vision(
     model = sft_trainer.model
     assert not hasattr(model, "peft_config")
     optimized = [
-        parameter
-        for group in sft_trainer.optimizer.param_groups
-        for parameter in group["params"]
+        parameter for group in sft_trainer.optimizer.param_groups for parameter in group["params"]
     ]
     assert len(optimized) == len({id(parameter) for parameter in optimized})
-    assert {id(p) for p in optimized} == {
-        id(p) for p in model.parameters() if p.requires_grad
-    }
+    assert {id(p) for p in optimized} == {id(p) for p in model.parameters() if p.requires_grad}
     language = model.model.language_model
     assert model.lm_head.weight is language.embed_tokens.weight
     current = dict(model.named_parameters())
@@ -413,15 +385,10 @@ def test_full_run_exports_a_loadable_model_with_metadata(
     assert {"config.json", "generation_config.json", "tokenizer.json"} <= names
     assert "model.safetensors" in names or "model.safetensors.index.json" in names
     assert "adapter_config.json" not in names
-    reloaded = transformers.Gemma3ForConditionalGeneration.from_pretrained(
-        result.artifact_dir
-    )
+    reloaded = transformers.Gemma3ForConditionalGeneration.from_pretrained(result.artifact_dir)
     assert reloaded.config.architectures == ["Gemma3ForConditionalGeneration"]
     trained = full_run.trainer.sft_trainer.model.state_dict()
-    assert all(
-        torch.equal(tensor, trained[name])
-        for name, tensor in reloaded.state_dict().items()
-    )
+    assert all(torch.equal(tensor, trained[name]) for name, tensor in reloaded.state_dict().items())
     backend = HuggingFaceBackend(
         ModelConfig(
             str(result.artifact_dir),

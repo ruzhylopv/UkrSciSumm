@@ -1,5 +1,3 @@
-from typing import Any
-
 from pydantic import BaseModel
 
 
@@ -42,6 +40,26 @@ class Receipt(BaseModel):
     files: list[FileReceipt]
 
 
+class LicenseReceipt(BaseModel):
+    """What was fetched about the license of an item and when; written last, so it marks a
+    finished license fetch.
+
+    Attributes:
+        api_base: REST API root of the repository.
+        item_uuid: DSpace uuid of the item.
+        last_modified: lastModified of the item at license time, None when the repository gives
+            none.
+        fetched_at: UTC time of the fetch, ISO 8601.
+        files: Downloaded LICENSE and CC-LICENSE bitstreams, named {bundle}/{name}.
+    """
+
+    api_base: str
+    item_uuid: str
+    last_modified: str | None
+    fetched_at: str
+    files: list[FileReceipt]
+
+
 class FileRole(BaseModel):
     """Role of one bronze file and the signals that decided it.
 
@@ -66,18 +84,82 @@ class FileRole(BaseModel):
     has_text: bool
 
 
-class DocumentRoles(BaseModel):
-    """Roles of all files of a document, silver/{doc_id}/roles.json.
+class RoleSignals(BaseModel):
+    """What classification reads about one PDF as uploaded to one item.
 
     Attributes:
-        doc_id: Document id.
-        counts: Number of files per role.
-        files: Every PDF with its role.
+        file: File name in the bronze folder.
+        description: dc.description of the bitstream, empty without one.
+        pages: Page count, None if the PDF could not be read.
+        title: Text of the title page on one line, None for a scan, a blank cover or an
+            unreadable PDF.
+        error: Why the PDF could not be read.
+        role_guess: Prefilter role_guess of the item when this is its only PDF, else None.
+    """
+
+    file: str
+    description: str
+    pages: int | None
+    title: str | None
+    error: str | None
+    role_guess: str | None = None
+
+
+class DocumentRecord(BaseModel):
+    """One distinct PDF of bronze, silver/documents/{doc_id}/document.json.
+
+    Attributes:
+        doc_id: «d-» and the first 12 hex digits of the SHA-256.
+        sha256: SHA-256 of the PDF.
+        owner: Item the document belongs to; only it contributes repository fields.
+        also_in: Other items holding the same file.
+        owned_by: How the owner was chosen: only (one item holds it), author (the title page
+            names the item's author), role_counts (the only item left with one dissertation and
+            one autoreferat) or fetched_at (the earliest fetched item).
+        file: File name in the owner's bronze folder.
+        pages: Page count, None if the PDF could not be read.
+        error: Why the PDF could not be read.
+        title_page: Text of the title page on one line, None without one.
+        role: dissertation, autoreferat, review or other.
+        decided_by: Signal that decided the role, pages for a dissertation too short to be one,
+            None when no signal answered.
+        votes: Role suggested by every signal (title, name, desc, repository, pages), None if it
+            is silent.
+        conflict: Whether the signals suggest different roles.
     """
 
     doc_id: str
-    counts: dict[str, int]
-    files: list[FileRole]
+    sha256: str
+    owner: str
+    also_in: list[str]
+    owned_by: str
+    file: str
+    pages: int | None
+    error: str | None
+    title_page: str | None
+    role: str
+    decided_by: str | None
+    votes: dict[str, str | None]
+    conflict: bool
+
+
+class DocumentText(BaseModel):
+    """Language of one document's clean text, silver/documents/{doc_id}/text.json; written last
+    by the text step, so it marks a finished extraction.
+
+    Attributes:
+        doc_id: Document id.
+        pages: Page count.
+        labelled_pages: Pages long enough to get a language label.
+        language: Most frequent label among labelled pages, None without any.
+        language_shares: Share of labelled pages per language, ISO 639-1 code to share.
+    """
+
+    doc_id: str
+    pages: int
+    labelled_pages: int
+    language: str | None
+    language_shares: dict[str, float]
 
 
 class MetaField(BaseModel):
@@ -92,6 +174,111 @@ class MetaField(BaseModel):
     value: int | str | list[str]
     provenance: str
     source: str
+
+
+class MetaConflict(BaseModel):
+    """A metadata field whose sources disagree.
+
+    Attributes:
+        field: Field name.
+        candidates: Every value found, in priority order; the first one was chosen.
+    """
+
+    field: str
+    candidates: list[MetaField]
+
+
+class MatchKeys(BaseModel):
+    """Normalized keys of a document that matching compares; None where the document does not
+    state the value.
+
+    Attributes:
+        author_key: Folded surname and initials, from the title page when it names the author,
+            else from the repository.
+        author_key_repository: The same from dc.contributor.author of the owner item.
+        author_key_pdf: The same from the title page.
+        title_key: Normalized work title, from the title page when found, else from dc.title.
+        title_key_repository: The same from dc.title.
+        title_key_pdf: The same from the title page.
+        supervisor_key: Author key of the scientific supervisor.
+        udc: UDC code as written on the title page.
+        udc_key: Main number of the UDC code.
+    """
+
+    author_key: str | None
+    author_key_repository: str | None
+    author_key_pdf: str | None
+    title_key: str | None
+    title_key_repository: str | None
+    title_key_pdf: str | None
+    supervisor_key: str | None
+    udc: str | None
+    udc_key: str | None
+
+
+class DocumentMeta(BaseModel):
+    """Metadata of one document, silver/documents/{doc_id}/meta.json. Repository fields come from
+    the owner item only, title page fields from the document's own first pages; a field a role
+    cannot state is None.
+
+    Attributes:
+        doc_id: Document id.
+        role: dissertation or autoreferat.
+        owner: Item whose repository metadata the fields carry.
+        title: dc.title without a trailing dot.
+        title_en: English alternative title.
+        author: dc.contributor.author.
+        keywords: dc.subject without research categories.
+        subject_categories: Research subject categories.
+        language: dc.language.iso.
+        institution: dc.publisher.
+        source_url: dc.identifier.uri.
+        collection_path: Community and collection names above the item, from stone.
+        title_pdf: Work title on the title page.
+        supervisor: Scientific supervisor on the title page.
+        udc: UDC code on the title page.
+        author_full: Author's full name on the title page.
+        specialty_code: Specialty code, the title page winning over the citation.
+        specialty_name: Specialty name.
+        degree_level: candidate, doctor or phd.
+        degree_field: Field of science of the degree.
+        council: Specialized council code.
+        defense_date: ISO defense date, autoreferat only.
+        done_at: Where the work was done, autoreferat only.
+        field: Branch of science derived from the specialty code.
+        defense_year: Year chosen by priority among the defense date, defense line, title page,
+            citation and issue date.
+        keys: Match keys.
+        conflicts: Fields whose sources disagree.
+    """
+
+    doc_id: str
+    role: str
+    owner: str
+    title: MetaField | None
+    title_en: MetaField | None
+    author: MetaField | None
+    keywords: MetaField | None
+    subject_categories: MetaField | None
+    language: MetaField | None
+    institution: MetaField | None
+    source_url: MetaField | None
+    collection_path: MetaField | None
+    title_pdf: MetaField | None
+    supervisor: MetaField | None
+    udc: MetaField | None
+    author_full: MetaField | None
+    specialty_code: MetaField | None
+    specialty_name: MetaField | None
+    degree_level: MetaField | None
+    degree_field: MetaField | None
+    council: MetaField | None
+    defense_date: MetaField | None
+    done_at: MetaField | None
+    field: MetaField | None
+    defense_year: MetaField | None
+    keys: MatchKeys
+    conflicts: list[MetaConflict]
 
 
 class Bounds(BaseModel):
@@ -272,7 +459,7 @@ class Autoreferat(BaseModel):
 
 
 class Check(BaseModel):
-    """Outcome of one gate check.
+    """Outcome of one document check.
 
     Attributes:
         ok: Whether the check passed.
@@ -283,17 +470,66 @@ class Check(BaseModel):
     detail: str
 
 
-class GateResult(BaseModel):
-    """Gate outcome of one document.
+class DocumentCheck(BaseModel):
+    """Checks of one dissertation or autoreferat, silver/documents/{doc_id}/check.json. Identity
+    decides whether the file is really a dissertation or an autoreferat and gates entry into
+    gold; quality only flags, because platinum decides per pair.
 
     Attributes:
-        passed: Whether every check passed.
-        failed: Names of the failed checks.
-        checks: Outcome per check.
-        chapter_mismatch: Debug report when chapter summaries do not match the chapters.
+        doc_id: Document id.
+        role: dissertation or autoreferat.
+        is_identity_ok: Whether every identity check passed.
+        identity: Outcome per identity check.
+        quality: Outcome per quality check.
+        flagged: Quality checks that failed and count; a check that is only reported never
+            flags.
     """
 
-    passed: bool
-    failed: list[str]
-    checks: dict[str, Check]
-    chapter_mismatch: dict[str, Any] | None = None
+    doc_id: str
+    role: str
+    is_identity_ok: bool
+    identity: dict[str, Check]
+    quality: dict[str, Check]
+    flagged: list[str]
+
+
+class RepositoryProbe(BaseModel):
+    """Outcome of probing one repository for a DSpace REST API, read back by the crawler to pick
+    the API root and to know which hosts sit behind Cloudflare.
+
+    Attributes:
+        url: Repository URL as listed in the manifest.
+        api_root: First API root passing every check, None when there is none.
+        dspace_version: Version reported by that API root, None without one.
+        is_behind_cloudflare: Whether any response came through Cloudflare, even a successful one.
+        is_challenged: Whether Cloudflare answered any request with a bot challenge.
+        failures: Why each tried candidate failed, in the order tried.
+    """
+
+    url: str
+    api_root: str | None
+    dspace_version: str | None
+    is_behind_cloudflare: bool
+    is_challenged: bool
+    failures: list[str]
+
+
+class StoneReceipt(BaseModel):
+    """What was harvested from one repository into stone and when; written last, so it marks a
+    finished harvest.
+
+    Attributes:
+        api_root: REST API root of the repository.
+        started_at: UTC time the harvest started, ISO 8601.
+        finished_at: UTC time the harvest finished, ISO 8601.
+        expected: Items the discovery search reported on the first page.
+        items: Unique items written.
+        collections: Collections listed.
+    """
+
+    api_root: str
+    started_at: str
+    finished_at: str
+    expected: int
+    items: int
+    collections: int

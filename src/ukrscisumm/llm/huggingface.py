@@ -71,9 +71,7 @@ def load_checkpoint_metadata(config: ModelConfig) -> tuple[Any, Any]:
     return checkpoint, processor_class.from_pretrained(config.model_id, **options)
 
 
-def load_pretrained_model(
-    config: ModelConfig, checkpoint: Any, device_map: str | None
-) -> Any:
+def load_pretrained_model(config: ModelConfig, checkpoint: Any, device_map: str | None) -> Any:
     """Load checkpoint weights with the architecture class and configured precision.
 
     Args:
@@ -138,9 +136,7 @@ def load_inference_adapter(
         The adapted model in evaluation mode.
     """
     peft = importlib.import_module("peft")
-    adapter = peft.PeftConfig.from_pretrained(
-        adapter_path, local_files_only=local_files_only
-    )
+    adapter = peft.PeftConfig.from_pretrained(adapter_path, local_files_only=local_files_only)
     if adapter.base_model_name_or_path not in (None, model_id):
         raise ValueError(
             f"Adapter {adapter_path!r} was trained on "
@@ -191,19 +187,13 @@ class HuggingFaceBackend:
                 device = "mps"
             else:
                 device = "cpu"
-                logger.warning(
-                    "Automatic device selection chose cpu; large models may be slow"
-                )
+                logger.warning("Automatic device selection chose cpu; large models may be slow")
         if device.startswith("cuda"):
             if not torch.cuda.is_available():
                 raise ModelLoadError(
                     "CUDA was requested but is unavailable; no CPU fallback was used"
                 )
-            index = (
-                int(device.split(":")[1])
-                if ":" in device
-                else torch.cuda.current_device()
-            )
+            index = int(device.split(":")[1]) if ":" in device else torch.cuda.current_device()
             if index >= torch.cuda.device_count():
                 raise ModelLoadError(f"Requested cuda:{index} is unavailable")
             device = f"cuda:{index}"
@@ -236,9 +226,7 @@ class HuggingFaceBackend:
     def _prepare_inputs(self, messages: Sequence[Message]) -> Any:
         validate_messages(messages)
         if self._processor is None:
-            raise RuntimeError(
-                "Call prepare_tokenizer() or load() before token counting"
-            )
+            raise RuntimeError("Call prepare_tokenizer() or load() before token counting")
         if self._is_gemma3:
             self._validate_gemma_messages(messages)
         chat = [
@@ -303,9 +291,7 @@ class HuggingFaceBackend:
             Native token identifiers without added special tokens.
         """
         if self._processor is None:
-            raise RuntimeError(
-                "Call prepare_tokenizer() or load() before token counting"
-            )
+            raise RuntimeError("Call prepare_tokenizer() or load() before token counting")
         tokenizer = self._processor.tokenizer if self._is_gemma3 else self._processor
         return list(tokenizer.encode(text, add_special_tokens=False))
 
@@ -319,9 +305,7 @@ class HuggingFaceBackend:
             Decoded source text, subject to the tokenizer's round-trip limitations.
         """
         if self._processor is None:
-            raise RuntimeError(
-                "Call prepare_tokenizer() or load() before token decoding"
-            )
+            raise RuntimeError("Call prepare_tokenizer() or load() before token decoding")
         tokenizer = self._processor.tokenizer if self._is_gemma3 else self._processor
         return tokenizer.decode(
             list(tokens), skip_special_tokens=False, clean_up_tokenization_spaces=False
@@ -373,14 +357,10 @@ class HuggingFaceBackend:
             ):
                 with torch.cuda.device(device):
                     if not torch.cuda.is_bf16_supported(including_emulation=False):
-                        raise ValueError(
-                            f"{device} does not support native bfloat16 execution"
-                        )
+                        raise ValueError(f"{device} does not support native bfloat16 execution")
             model = load_pretrained_model(self._config, checkpoint, device).eval()
             if str(model.device) != device:
-                raise ValueError(
-                    f"Requested {device}, but the model loaded on {model.device}"
-                )
+                raise ValueError(f"Requested {device}, but the model loaded on {model.device}")
             revision = checkpoint_revision(checkpoint, self._config)
             if self._config.adapter_path is not None:
                 model = load_inference_adapter(
@@ -422,9 +402,7 @@ class HuggingFaceBackend:
         if requested is not None:
             return requested
         if self._config.max_auto_output_tokens is None:
-            raise ValueError(
-                "Automatic generation requires an explicit max_auto_output_tokens cap"
-            )
+            raise ValueError("Automatic generation requires an explicit max_auto_output_tokens cap")
         text_config = self._model.config.get_text_config(decoder=True)
         context_limit = getattr(text_config, "max_position_embeddings", None)
         if type(context_limit) is not int or context_limit <= 0:
@@ -465,9 +443,7 @@ class HuggingFaceBackend:
         """
         validate_messages(messages)
         if self._runtime is None or self._torch is None:
-            raise RuntimeError(
-                f"Model {self._config.model_id!r} is not loaded; call load() first"
-            )
+            raise RuntimeError(f"Model {self._config.model_id!r} is not loaded; call load() first")
         if self._is_gemma3:
             self._validate_gemma_messages(messages)
         generation = config if config is not None else self._config.generation
@@ -487,9 +463,7 @@ class HuggingFaceBackend:
         try:
             inputs = self._prepare_inputs(messages)
             input_tokens = inputs["input_ids"].shape[-1]
-            max_new_tokens = self._resolve_max_new_tokens(
-                generation.max_new_tokens, input_tokens
-            )
+            max_new_tokens = self._resolve_max_new_tokens(generation.max_new_tokens, input_tokens)
             arguments["max_new_tokens"] = max_new_tokens
             inputs = inputs.to(self._model.device)
             with self._torch.inference_mode():

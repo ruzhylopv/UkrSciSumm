@@ -88,10 +88,7 @@ def _parse_evidence(value: object, allowed: set[str]) -> tuple[Evidence, ...]:
         if (
             not isinstance(sources, list)
             or not sources
-            or any(
-                not isinstance(source, str) or source not in allowed
-                for source in sources
-            )
+            or any(not isinstance(source, str) or source not in allowed for source in sources)
         ):
             raise ValueError("Evidence contains missing or unknown source ids")
         items.append(Evidence(item["text"], tuple(dict.fromkeys(sources))))
@@ -110,19 +107,12 @@ def parse_notes(text: str, allowed_source_ids: tuple[str, ...]) -> ScientificNot
     """
     raw = text.strip()
     fence = re.fullmatch(r"```(?:json)?\s*([\s\S]*?)\s*```", raw)
-    data = json.loads(
-        fence.group(1) if fence else raw, object_pairs_hook=_unique_object
-    )
+    data = json.loads(fence.group(1) if fence else raw, object_pairs_hook=_unique_object)
     if not isinstance(data, dict) or set(data) != {"summary", *CATEGORIES}:
-        raise ValueError(
-            "Notes require exactly summary and the six scientific categories"
-        )
+        raise ValueError("Notes require exactly summary and the six scientific categories")
     if not isinstance(data["summary"], str) or not data["summary"].strip():
         raise ValueError("Notes summary must be nonempty")
-    categories = {
-        name: _parse_evidence(data[name], set(allowed_source_ids))
-        for name in CATEGORIES
-    }
+    categories = {name: _parse_evidence(data[name], set(allowed_source_ids)) for name in CATEGORIES}
     if not any(categories.values()):
         raise ValueError("Notes must contain at least one source-linked observation")
     return ScientificNotes(data["summary"], **categories)
@@ -137,9 +127,7 @@ def combine_notes(notes: tuple[ScientificNotes, ...]) -> dict[str, object]:
     Returns:
         JSON-ready summaries and scientific evidence grouped by category.
     """
-    result: dict[str, object] = {
-        "summaries": list(dict.fromkeys(note.summary for note in notes))
-    }
+    result: dict[str, object] = {"summaries": list(dict.fromkeys(note.summary for note in notes))}
     for name in CATEGORIES:
         observations: dict[str, Evidence] = {}
         for note in notes:
@@ -147,9 +135,7 @@ def combine_notes(notes: tuple[ScientificNotes, ...]) -> dict[str, object]:
                 key = " ".join(item.text.split())
                 previous = observations.get(key)
                 sources = tuple(
-                    dict.fromkeys(
-                        (previous.source_ids if previous else ()) + item.source_ids
-                    )
+                    dict.fromkeys((previous.source_ids if previous else ()) + item.source_ids)
                 )
                 observations[key] = Evidence(item.text, sources)
         result[name] = [asdict(item) for item in observations.values()]

@@ -10,9 +10,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
-def _formula_record(
-    item: Any, document: Any, output: Path, index: int
-) -> dict[str, object]:
+def _formula_record(item: Any, document: Any, output: Path, index: int) -> dict[str, object]:
     regions = []
     for region_index, provenance in enumerate(item.prov):
         image = item.get_image(document, prov_index=region_index)
@@ -20,9 +18,7 @@ def _formula_record(
         if image is not None:
             image.save(output / filename)
         else:
-            logger.warning(
-                "Formula %s has no crop on page %d", item.self_ref, provenance.page_no
-            )
+            logger.warning("Formula %s has no crop on page %d", item.self_ref, provenance.page_no)
         regions.append(
             {
                 "page": provenance.page_no,
@@ -71,9 +67,7 @@ def extract_pdf(
     if not source.is_file():
         raise FileNotFoundError(f"PDF not found: {source}")
     if not artifacts_path.is_dir():
-        raise ValueError(
-            "artifacts_path must contain prepopulated Docling model artifacts"
-        )
+        raise ValueError("artifacts_path must contain prepopulated Docling model artifacts")
     if (
         len(page_range) != 2
         or any(type(page) is not int for page in page_range)
@@ -88,9 +82,7 @@ def extract_pdf(
         converter_module = importlib.import_module("docling.document_converter")
         base_models = importlib.import_module("docling.datamodel.base_models")
         pipeline_options = importlib.import_module("docling.datamodel.pipeline_options")
-        accelerator_options = importlib.import_module(
-            "docling.datamodel.accelerator_options"
-        )
+        accelerator_options = importlib.import_module("docling.datamodel.accelerator_options")
         doc_types = importlib.import_module("docling_core.types.doc")
         if device.startswith("cuda"):
             torch = importlib.import_module("torch")
@@ -114,14 +106,10 @@ def extract_pdf(
     converter = converter_module.DocumentConverter(
         allowed_formats=[base_models.InputFormat.PDF],
         format_options={
-            base_models.InputFormat.PDF: converter_module.PdfFormatOption(
-                pipeline_options=options
-            )
+            base_models.InputFormat.PDF: converter_module.PdfFormatOption(pipeline_options=options)
         },
     )
-    logger.info(
-        "Extracting Docling review artifacts: pages=%s device=%s", page_range, device
-    )
+    logger.info("Extracting Docling review artifacts: pages=%s device=%s", page_range, device)
     result = converter.convert(source, page_range=page_range)
     status = result.status.value
     if status not in ("success", "partial_success"):
@@ -132,13 +120,10 @@ def extract_pdf(
         output / "document.docling.json", image_mode=doc_types.ImageRefMode.PLACEHOLDER
     )
     formulas = [
-        item
-        for item, _ in document.iterate_items()
-        if item.label == doc_types.DocItemLabel.FORMULA
+        item for item, _ in document.iterate_items() if item.label == doc_types.DocItemLabel.FORMULA
     ]
     records = [
-        _formula_record(item, document, output, index)
-        for index, item in enumerate(formulas, 1)
+        _formula_record(item, document, output, index) for index, item in enumerate(formulas, 1)
     ]
     with source.open("rb") as stream:
         source_hash = file_digest(stream, "sha256").hexdigest()
@@ -160,7 +145,5 @@ def extract_pdf(
     manifest_path.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    logger.info(
-        "Saved %d unverified formula records to %s", len(records), manifest_path
-    )
+    logger.info("Saved %d unverified formula records to %s", len(records), manifest_path)
     return manifest_path

@@ -1,7 +1,7 @@
 import pytest
 
 from ukrscisumm.degrees import field_for_code, parse_council, parse_degree
-from ukrscisumm.glyphs import fix_glyphs, is_broken
+from ukrscisumm.glyphs import fix_glyphs, fix_latin_i, is_broken
 from ukrscisumm.text import cyrillic_ratio, is_ukrainian, squash, strip_name, translit, unspace
 
 
@@ -63,3 +63,11 @@ def test_field_for_code_handles_old_and_new_codes() -> None:
     assert field_for_code("07.00.01")[0] == "історичні науки"
     assert field_for_code("091")[0] == "Біологія"
     assert field_for_code(None) == (None, None)
+
+
+def test_fix_latin_i_repairs_cyrillic_words_only() -> None:
+    assert fix_latin_i("Змiст\nРОЗДIЛ 1. ЛIТЕРАТУРИ") == "Зміст\nРОЗДІЛ 1. ЛІТЕРАТУРИ"
+    assert fix_latin_i("Дисертацiя на здобуття, фiлософiї") == "Дисертація на здобуття, філософії"
+    assert fix_latin_i("Wikipedia i IEEE, розділ I і II, Pi-мезон") == (
+        "Wikipedia i IEEE, розділ I і II, Pi-мезон"
+    )

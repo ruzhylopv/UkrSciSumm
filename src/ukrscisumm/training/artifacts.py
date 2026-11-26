@@ -87,10 +87,7 @@ def collect_hardware() -> dict[str, object]:
         "torch_cuda": torch.version.cuda,
         "cuda_available": is_cuda_available,
         "visible_gpus": (
-            [
-                torch.cuda.get_device_name(index)
-                for index in range(torch.cuda.device_count())
-            ]
+            [torch.cuda.get_device_name(index) for index in range(torch.cuda.device_count())]
             if is_cuda_available
             else []
         ),
@@ -106,9 +103,7 @@ def write_json(path: Path, payload: dict[str, object]) -> None:
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f"{path.name}.tmp")
-    temporary.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temporary.replace(path)
 
 
@@ -128,9 +123,7 @@ def list_checkpoints(output_dir: Path) -> list[str]:
     ]
     return [
         str(path)
-        for path in sorted(
-            checkpoints, key=lambda path: int(path.name.removeprefix("checkpoint-"))
-        )
+        for path in sorted(checkpoints, key=lambda path: int(path.name.removeprefix("checkpoint-")))
     ]
 
 

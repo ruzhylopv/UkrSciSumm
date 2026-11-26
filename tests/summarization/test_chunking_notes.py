@@ -38,9 +38,7 @@ class Counter:
 
     def measure_prompt(self, messages: Sequence[Message]) -> PromptMeasurement:
         """Return the synthetic native prompt measurement."""
-        return PromptMeasurement(
-            sum(len(message.content) for message in messages), 10000, "fake"
-        )
+        return PromptMeasurement(sum(len(message.content) for message in messages), 10000, "fake")
 
 
 class ByteCounter(Counter):
@@ -238,9 +236,9 @@ def test_indivisible_source_keeps_bounded_neighbor_context() -> None:
     )
     assert all(0 < chunk.overlap_tokens <= 10 for chunk in chunks[1:])
     assert all(left.end < right.end for left, right in zip(chunks, chunks[1:]))
-    assert {
-        position for chunk in chunks for position in range(chunk.start, chunk.end)
-    } == set(range(len(section.text)))
+    assert {position for chunk in chunks for position in range(chunk.start, chunk.end)} == set(
+        range(len(section.text))
+    )
 
 
 def test_overlap_reuses_source_ids_and_keeps_offsets() -> None:
@@ -310,9 +308,7 @@ def test_notes_require_known_evidence_and_exact_schema() -> None:
         parse_notes(json.dumps(payload), ("s:b0",))
 
 
-@pytest.mark.parametrize(
-    "text", ["", "not json", "{}", "[]", '{"summary":"x","summary":"y"}']
-)
+@pytest.mark.parametrize("text", ["", "not json", "{}", "[]", '{"summary":"x","summary":"y"}'])
 def test_invalid_notes_are_rejected(text: str) -> None:
     """Fail explicitly on malformed or incomplete intermediate output."""
     with pytest.raises(ValueError):

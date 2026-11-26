@@ -104,14 +104,11 @@ class SummarizationResult:
     @property
     def reduction_levels(self) -> int:
         """Number of intermediate reduction rounds executed."""
-        return max(
-            (step.level for step in self.steps if step.stage == "reduce"), default=0
-        )
+        return max((step.level for step in self.steps if step.stage == "reduce"), default=0)
 
     def _usage(self, attribute: str) -> int | None:
         values = [
-            getattr(step.response, attribute) if step.response else None
-            for step in self.steps
+            getattr(step.response, attribute) if step.response else None for step in self.steps
         ]
         known = [value for value in values if value is not None]
         return sum(known) if len(known) == len(values) else None
@@ -171,12 +168,8 @@ class SummarizationResult:
                     "source_ids": step.source_ids,
                     "budget": asdict(step.budget),
                     "generation": asdict(step.generation),
-                    "input_tokens": (
-                        step.response.input_tokens if step.response else None
-                    ),
-                    "output_tokens": (
-                        step.response.output_tokens if step.response else None
-                    ),
+                    "input_tokens": (step.response.input_tokens if step.response else None),
+                    "output_tokens": (step.response.output_tokens if step.response else None),
                     "validation_error": step.validation_error,
                     "notes": asdict(step.notes) if step.notes else None,
                 }

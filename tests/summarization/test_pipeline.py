@@ -89,9 +89,7 @@ class FakeLLM:
             "summary": "Похибка становить 3 %.",
             **{name: [] for name in CATEGORIES},
         }
-        result["claims"] = [
-            {"text": "Похибка 3 % за наведених умов.", "source_ids": sources}
-        ]
+        result["claims"] = [{"text": "Похибка 3 % за наведених умов.", "source_ids": sources}]
         if self.mode in ("verbose", "stalled", "subset", "unknown_source"):
             result["summary"] = "Науковий опис. " * (20 if stage == "map" else 12)
             result["claims"][0]["text"] = sources[0] + " Метод і результат. " * (
@@ -100,9 +98,7 @@ class FakeLLM:
         if stage == "reduce" and self.mode in ("subset", "unknown_source"):
             retained = sources[:1] if self.mode == "subset" else ["invented-source"]
             result["claims"][0]["source_ids"] = retained
-            result["quantitative_evidence"] = [
-                {"text": "Похибка 3 %.", "source_ids": retained}
-            ]
+            result["quantitative_evidence"] = [{"text": "Похибка 3 %.", "source_ids": retained}]
         if self.mode == "stalled" and stage == "reduce":
             result = {
                 "summary": " ".join(data["summaries"]),
@@ -133,9 +129,7 @@ def test_direct_and_auto_use_one_generation_without_loading() -> None:
     for strategy in ("direct", "auto"):
         llm = FakeLLM()
         summarizer = create_summarizer(llm, config=settings(strategy=strategy))
-        result = summarizer.summarize(
-            DocumentSection("section", "Похибка методу становить 3 %.")
-        )
+        result = summarizer.summarize(DocumentSection("section", "Похибка методу становить 3 %."))
         assert result.strategy == "direct"
         assert result.text == "Похибка становить 3 %."
         assert len(llm.requests) == 1
@@ -149,9 +143,7 @@ def test_direct_and_auto_use_one_generation_without_loading() -> None:
 def test_auto_routes_large_sections_to_hierarchical() -> None:
     """Map large source sections and synthesize through the same output contract."""
     llm = FakeLLM()
-    document = DocumentSection(
-        "section", ("Експериментальний результат 3 %. " * 8 + "\n\n") * 20
-    )
+    document = DocumentSection("section", ("Експериментальний результат 3 %. " * 8 + "\n\n") * 20)
     result = create_summarizer(llm, config=settings()).summarize(document)
     assert result.strategy == "hierarchical"
     assert len(result.chunks) > 1
@@ -193,9 +185,7 @@ def test_multiple_reduction_levels_and_evidence_lineage(mode: str) -> None:
         "section",
         "\n\n".join(f"Метод {index}. " + "Умова досліду. " * 20 for index in range(50)),
     )
-    result = create_summarizer(llm, config=settings(strategy="hierarchical")).summarize(
-        document
-    )
+    result = create_summarizer(llm, config=settings(strategy="hierarchical")).summarize(document)
     assert result.reduction_levels >= 2
     assert all(step.budget.is_fitting for step in result.steps)
     original = {block.id for block in document.blocks}
@@ -297,9 +287,7 @@ def test_noncompressing_reducer_terminates() -> None:
         "s", "\n\n".join(f"Метод {index}. " + "Умова. " * 40 for index in range(20))
     )
     with pytest.raises(SummarizationError, match="no progress"):
-        create_summarizer(llm, config=settings(strategy="hierarchical")).summarize(
-            document
-        )
+        create_summarizer(llm, config=settings(strategy="hierarchical")).summarize(document)
     assert len(llm.requests) < 100
 
 

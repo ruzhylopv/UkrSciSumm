@@ -77,16 +77,12 @@ def _partition(
     try:
         raw = chunker.chunk(source)
     except UnicodeError as error:
-        raise BudgetError(
-            f"Cannot decode a lossless source split near offset {start}"
-        ) from error
+        raise BudgetError(f"Cannot decode a lossless source split near offset {start}") from error
     intervals = []
     covered = 0
     for chunk in raw:
         if chunk.start_index != covered or not covered < chunk.end_index <= len(source):
-            raise BudgetError(
-                "Chonkie returned invalid offsets or incomplete source coverage"
-            )
+            raise BudgetError("Chonkie returned invalid offsets or incomplete source coverage")
         if source[chunk.start_index : chunk.end_index] != chunk.text:
             raise BudgetError(
                 "Chonkie token decoding is not lossless for this source; "
@@ -143,25 +139,15 @@ def _with_overlap(
     try:
         refined = refinery.refine(raw)
     except UnicodeError:
-        logger.warning(
-            "Omitting undecodable optional overlap at offset %d", chunk.start
-        )
+        logger.warning("Omitting undecodable optional overlap at offset %d", chunk.start)
         return chunk
     context = refined[1].context or ""
     start = chunk.start - len(context)
     overlap = counter.count_tokens(context)
-    if (
-        start < previous.start
-        or document.text[start : chunk.start] != context
-        or overlap > limit
-    ):
-        logger.warning(
-            "Omitting non-lossless or oversized overlap at offset %d", chunk.start
-        )
+    if start < previous.start or document.text[start : chunk.start] != context or overlap > limit:
+        logger.warning("Omitting non-lossless or oversized overlap at offset %d", chunk.start)
         return chunk
-    return _make_chunk(
-        document, counter, start, chunk.end, index, chunk.split_kind, overlap
-    )
+    return _make_chunk(document, counter, start, chunk.end, index, chunk.split_kind, overlap)
 
 
 def split_section(
@@ -187,9 +173,7 @@ def split_section(
         Ordered, source-faithful chunks covering the entire section.
     """
     if not isinstance(counter, TextTokenizer):
-        raise BudgetError(
-            "Chonkie chunking requires native encode_text() and decode_tokens()"
-        )
+        raise BudgetError("Chonkie chunking requires native encode_text() and decode_tokens()")
     tokenizer = _NativeTokenizer(counter)
     target = config.chunk_tokens - config.overlap_tokens
     boundaries = sorted({0, *document.heading_starts, len(document.text)})

@@ -36,8 +36,7 @@ class TokenBudget:
         """Whether the complete request fits both operational constraints."""
         return (
             self.prompt_tokens <= self.input_limit
-            and self.prompt_tokens + self.output_tokens + self.safety_tokens
-            <= self.context_limit
+            and self.prompt_tokens + self.output_tokens + self.safety_tokens <= self.context_limit
         )
 
 

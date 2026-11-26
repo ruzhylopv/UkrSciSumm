@@ -47,9 +47,7 @@ def test_invalid_records_are_reported_with_their_identity(
         format_record(record, 4, PROMPT_VERSION)
 
 
-def tokenized(
-    prompt_tokens: int, target_tokens: int, example_id: str | None
-) -> dict[str, Any]:
+def tokenized(prompt_tokens: int, target_tokens: int, example_id: str | None) -> dict[str, Any]:
     """Build a tokenized record with masked prompt and supervised target tokens."""
     return {
         "input_ids": list(range(prompt_tokens + target_tokens)),
@@ -79,15 +77,11 @@ class TestHuggingFaceDatasets:
         """Skip when the training extra is not installed."""
         return pytest.importorskip("datasets")
 
-    def test_prepare_split_keeps_provenance_and_rejects_bad_columns(
-        self, datasets: Any
-    ) -> None:
+    def test_prepare_split_keeps_provenance_and_rejects_bad_columns(self, datasets: Any) -> None:
         """Format valid rows and fail before model loading on schema violations."""
         from ukrscisumm.training.data import prepare_split
 
-        rows = [
-            {"source": SOURCE, "summary": SUMMARY, "example_id": "e1", "split": "t"}
-        ]
+        rows = [{"source": SOURCE, "summary": SUMMARY, "example_id": "e1", "split": "t"}]
         formatted = prepare_split(datasets.Dataset.from_list(rows), PROMPT_VERSION)
         assert set(formatted.column_names) == {
             "prompt",

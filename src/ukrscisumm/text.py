@@ -1,4 +1,5 @@
 import re
+from collections.abc import Set
 
 MONTHS = {
     month: i
@@ -180,3 +181,130 @@ def translit(text: str) -> str:
             letters.append(latin[0 if i == 0 else 1] if isinstance(latin, tuple) else latin)
         words.append("".join(letters))
     return " ".join(words)
+
+
+def match_text(text: str) -> str:
+    """Reduce a text to lowercase words and digits separated by single spaces, so texts that
+    differ in punctuation, quotes, hyphenation marks and line breaks compare equal.
+
+    Args:
+        text: Any text.
+
+    Returns:
+        The normalized text.
+    """
+    return " ".join(re.findall(r"\w+", text.lower().replace("’", "").replace("'", "")))
+
+
+def char_ngrams(text: str, size: int) -> set[str]:
+    """Collect the distinct character n-grams of a text.
+
+    Args:
+        text: Text, normalized by the caller.
+        size: Length of an n-gram.
+
+    Returns:
+        The n-grams, empty for a text shorter than size.
+    """
+    return {text[i : i + size] for i in range(len(text) - size + 1)}
+
+
+def overlap_coefficient(first: Set[str], second: Set[str]) -> float | None:
+    """Compute |A ∩ B| / min(|A|, |B|), which stays high when one side is a truncated or overlong
+    extraction of the other.
+
+    Args:
+        first: A set.
+        second: A set.
+
+    Returns:
+        The coefficient from 0 to 1, None when a set is empty.
+    """
+    if not first or not second:
+        return None
+    return len(first & second) / min(len(first), len(second))
+
+
+def containment(part: Set[str], whole: Set[str]) -> float | None:
+    """Compute the share of a set found in another one, |A ∩ B| / |A|.
+
+    Args:
+        part: The set whose members are looked up.
+        whole: The set searched.
+
+    Returns:
+        The share from 0 to 1, None when part is empty.
+    """
+    if not part:
+        return None
+    return len(part & whole) / len(part)
+
+
+HYPHEN_END = re.compile(r"([^\W\d_]+)[-‐­]$")
+WORD_START = re.compile(r"^([^\W\d_]+)")
+MIN_VOCABULARY_WORD = 4
+TAIL_CHARS = 60
+
+
+def build_vocabulary(lines: list[str]) -> set[str]:
+    """Collect the lowercase words of a document that occur unbroken, which tell a word split by a
+    line break from a compound that keeps its hyphen. The fragments on both sides of a
+    line-break hyphen are left out.
+
+    Args:
+        lines: Every line of the document's clean text.
+
+    Returns:
+        Words of at least four letters.
+    """
+    words: set[str] = set()
+    is_continuation = False
+    for line in lines:
+        found = re.findall(r"[^\W\d_]+", line)
+        if is_continuation and found:
+            found = found[1:]
+        is_continuation = bool(HYPHEN_END.search(line.rstrip()))
+        if is_continuation and found:
+            found = found[:-1]
+        words.update(word.lower() for word in found if len(word) >= MIN_VOCABULARY_WORD)
+    return words
+
+
+def reflow_lines(lines: list[tuple[str, bool]], vocabulary: set[str]) -> str:
+    """Turn the hard-wrapped lines of a span into running text. A line-break hyphen «a-⏎b» is
+    removed when «ab» occurs unbroken elsewhere in the document and kept otherwise, so a split
+    word is joined and a compound keeps its hyphen; wrapped lines of one paragraph are joined with
+    a space; a paragraph start or a blank line becomes a blank line.
+
+    Args:
+        lines: (line, whether it starts a paragraph) in reading order.
+        vocabulary: Unbroken words of the document from build_vocabulary.
+
+    Returns:
+        The paragraphs separated by blank lines.
+    """
+    paragraphs: list[str] = []
+    current = ""
+    for line, is_start in lines:
+        text = line.strip()
+        if not text:
+            if current:
+                paragraphs.append(current)
+            current = ""
+            continue
+        if is_start and current:
+            paragraphs.append(current)
+            current = ""
+        if not current:
+            current = text
+            continue
+        end, start = HYPHEN_END.search(current[-TAIL_CHARS:]), WORD_START.match(text)
+        if end and start and start.group(1)[:1].islower():
+            joined = (end.group(1) + start.group(1)).lower()
+            separator = "" if joined in vocabulary else "-"
+            current = current[:-1] + separator + text
+        else:
+            current = f"{current} {text}"
+    if current:
+        paragraphs.append(current)
+    return "\n\n".join(paragraphs)

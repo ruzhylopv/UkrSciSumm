@@ -43,9 +43,7 @@ def create_llm(config: ModelConfig) -> LLMBackend:
         The selected backend, requiring an explicit load call before generation.
     """
     if config.backend != "huggingface":
-        raise ValueError(
-            f"Unsupported backend: {config.backend!r}; supported: huggingface"
-        )
+        raise ValueError(f"Unsupported backend: {config.backend!r}; supported: huggingface")
     from ukrscisumm.llm.huggingface import HuggingFaceBackend
 
     return HuggingFaceBackend(config)

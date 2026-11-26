@@ -34,11 +34,7 @@ def is_finite_number(value: object) -> bool:
     Returns:
         True for finite int or float values excluding bool.
     """
-    return (
-        isinstance(value, (float, int))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    return isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,9 +60,7 @@ class GenerationConfig:
             raise ValueError("max_new_tokens must be a positive integer or None")
         if not is_finite_number(self.temperature) or self.temperature < 0:
             raise ValueError("temperature must be finite and nonnegative")
-        if self.top_p is not None and (
-            not is_finite_number(self.top_p) or not 0 < self.top_p <= 1
-        ):
+        if self.top_p is not None and (not is_finite_number(self.top_p) or not 0 < self.top_p <= 1):
             raise ValueError("top_p must be in (0, 1]")
         if self.top_k is not None and (type(self.top_k) is not int or self.top_k <= 0):
             raise ValueError("top_k must be a positive integer")

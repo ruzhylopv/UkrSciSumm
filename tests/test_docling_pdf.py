@@ -56,9 +56,7 @@ def runtime() -> Iterator[SimpleNamespace]:
     torch.cuda.is_available.return_value = False
     modules = {
         "docling.document_converter": converter_module,
-        "docling.datamodel.base_models": SimpleNamespace(
-            InputFormat=SimpleNamespace(PDF="pdf")
-        ),
+        "docling.datamodel.base_models": SimpleNamespace(InputFormat=SimpleNamespace(PDF="pdf")),
         "docling.datamodel.pipeline_options": options_module,
         "docling.datamodel.accelerator_options": accelerator_module,
         "docling_core.types.doc": doc_types,
@@ -96,9 +94,7 @@ def test_formula_ingestion_preserves_pdf_provenance_separately(
 ) -> None:
     """Keep native Docling locators and unverified candidates without Poppler offsets."""
     source, artifacts, output = inputs(tmp_path)
-    manifest_path = extract_pdf(
-        source, output, artifacts_path=artifacts, page_range=(3, 4)
-    )
+    manifest_path = extract_pdf(source, output, artifacts_path=artifacts, page_range=(3, 4))
     manifest = json.loads(manifest_path.read_text())
     assert manifest["backend"] == "docling"
     assert manifest["backend_version"] == "test-docling"
@@ -131,9 +127,7 @@ def test_empty_or_unchanged_formula_is_not_claimed_as_latex(
     """Keep crops even when enrichment leaves no evidence of a new recognition result."""
     source, artifacts, output = inputs(tmp_path)
     runtime.formula.text = text
-    manifest_path = extract_pdf(
-        source, output, artifacts_path=artifacts, page_range=(1, 2)
-    )
+    manifest_path = extract_pdf(source, output, artifacts_path=artifacts, page_range=(1, 2))
     formula = json.loads(manifest_path.read_text())["formulas"][0]
     assert formula["latex"] is None
     assert formula["recognition_status"] != "recognized"
@@ -146,9 +140,7 @@ def test_required_cuda_fails_before_pdf_conversion(
     """Reject a required accelerator instead of accepting an implicit CPU fallback."""
     source, artifacts, output = inputs(tmp_path)
     with pytest.raises(RuntimeError, match="CUDA"):
-        extract_pdf(
-            source, output, artifacts_path=artifacts, page_range=(1, 2), device="cuda"
-        )
+        extract_pdf(source, output, artifacts_path=artifacts, page_range=(1, 2), device="cuda")
     runtime.constructor.assert_not_called()
     assert not output.exists()
 
@@ -177,9 +169,7 @@ def test_failed_conversion_does_not_export_successful_artifacts(
     assert not output.exists()
 
 
-def test_existing_outputs_are_preserved(
-    tmp_path: Path, runtime: SimpleNamespace
-) -> None:
+def test_existing_outputs_are_preserved(tmp_path: Path, runtime: SimpleNamespace) -> None:
     """Require separate run outputs rather than overwriting an earlier pilot."""
     source, artifacts, output = inputs(tmp_path)
     output.mkdir()

@@ -44,9 +44,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--eval-data", type=Path, help="separate validation split in the same schema"
     )
-    parser.add_argument(
-        "--dataset-version", help="dataset release identifier recorded in run.json"
-    )
+    parser.add_argument("--dataset-version", help="dataset release identifier recorded in run.json")
     parser.add_argument("--output-dir", help="override training.output_dir")
     parser.add_argument("--max-steps", type=int, help="override training.max_steps")
     parser.add_argument(
@@ -79,13 +77,9 @@ def load_split(path: Path) -> Any:
     if path.is_dir():
         split = datasets.load_from_disk(str(path))
         if not isinstance(split, datasets.Dataset):
-            raise ValueError(
-                f"{path} must contain a single saved split, not a DatasetDict"
-            )
+            raise ValueError(f"{path} must contain a single saved split, not a DatasetDict")
         return split
-    return datasets.load_dataset(
-        DATA_FORMATS[path.suffix], data_files=str(path), split="train"
-    )
+    return datasets.load_dataset(DATA_FORMATS[path.suffix], data_files=str(path), split="train")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -122,18 +116,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         logger.info("Output directory: %s", Path(config.training.output_dir).resolve())
         train_dataset = load_split(arguments.train_data)
-        eval_dataset = (
-            load_split(arguments.eval_data) if arguments.eval_data is not None else None
-        )
-        trainer = create_sft_trainer(
-            config, train_dataset, eval_dataset, arguments.dataset_version
-        )
+        eval_dataset = load_split(arguments.eval_data) if arguments.eval_data is not None else None
+        trainer = create_sft_trainer(config, train_dataset, eval_dataset, arguments.dataset_version)
         if not trainer.is_main_process:
             logging.getLogger().setLevel(logging.WARNING)
         resume = arguments.resume_from_checkpoint
-        result = trainer.train(
-            resume_from_checkpoint=True if resume == "latest" else resume
-        )
+        result = trainer.train(resume_from_checkpoint=True if resume == "latest" else resume)
     except ImportError as error:
         logger.error(
             "Training dependencies are unavailable: %s. Run uv sync --extra training "

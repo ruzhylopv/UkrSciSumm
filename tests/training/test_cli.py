@@ -18,9 +18,7 @@ def script() -> dict[str, Any]:
 
 def run_command(*arguments: str) -> subprocess.CompletedProcess[str]:
     """Run a script in a subprocess and capture its output."""
-    return subprocess.run(
-        [sys.executable, *arguments], capture_output=True, text=True, check=False
-    )
+    return subprocess.run([sys.executable, *arguments], capture_output=True, text=True, check=False)
 
 
 @pytest.mark.parametrize("name", ["train_sft.py", "inspect_sft.py"])
@@ -101,9 +99,4 @@ def test_cli_is_a_thin_wrapper_around_the_public_api(
     assert version == "gold-v0"
     trainer.train.assert_called_once_with(resume_from_checkpoint=True)
     factory.side_effect = ValueError("2 train examples cannot be trained")
-    assert (
-        script["main"](
-            ["--config", "config/lora.toml", "--train-data", str(train_path)]
-        )
-        == 1
-    )
+    assert script["main"](["--config", "config/lora.toml", "--train-data", str(train_path)]) == 1

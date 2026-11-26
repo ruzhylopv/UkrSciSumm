@@ -39,9 +39,7 @@ def build_tokenizer() -> Any:
     tokenizers = pytest.importorskip("tokenizers")
     transformers = pytest.importorskip("transformers")
     tokenizer = tokenizers.Tokenizer(tokenizers.models.BPE(unk_token="<unk>"))
-    tokenizer.pre_tokenizer = tokenizers.pre_tokenizers.ByteLevel(
-        add_prefix_space=False
-    )
+    tokenizer.pre_tokenizer = tokenizers.pre_tokenizers.ByteLevel(add_prefix_space=False)
     tokenizer.decoder = tokenizers.decoders.ByteLevel()
     trainer = tokenizers.trainers.BpeTrainer(
         vocab_size=600,
@@ -117,9 +115,7 @@ def gemma3_checkpoint(tmp_path_factory: pytest.TempPathFactory) -> Path:
     tokenizer = build_tokenizer()
     ids = {token: tokenizer.convert_tokens_to_ids(token) for token in SPECIAL_TOKENS}
     processor = transformers.Gemma3Processor(
-        image_processor=transformers.Gemma3ImageProcessorPil(
-            size={"height": 16, "width": 16}
-        ),
+        image_processor=transformers.Gemma3ImageProcessorPil(size={"height": 16, "width": 16}),
         tokenizer=tokenizer,
         chat_template=CHAT_TEMPLATE,
         image_seq_length=4,
@@ -133,9 +129,7 @@ def gemma3_checkpoint(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def force_cpu(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make Accelerate and Transformers both select CPU, including on Apple MPS hosts."""
     monkeypatch.setenv("ACCELERATE_USE_CPU", "true")
-    monkeypatch.setattr(
-        "transformers.training_args.is_torch_mps_available", lambda *args: False
-    )
+    monkeypatch.setattr("transformers.training_args.is_torch_mps_available", lambda *args: False)
 
 
 @pytest.fixture

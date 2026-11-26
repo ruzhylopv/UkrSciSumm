@@ -28,9 +28,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="explicitly allow loading model artifacts and executing inference",
     )
     parser.add_argument("--config", type=Path, default=Path("config/lapa.toml"))
-    parser.add_argument(
-        "--model-id", help="override the checkpoint identifier or local path"
-    )
+    parser.add_argument("--model-id", help="override the checkpoint identifier or local path")
     parser.add_argument("--device", help="override auto, cpu, mps, cuda, or cuda:N")
     parser.add_argument("--dtype", choices=("auto", "bfloat16", "float32"))
     parser.add_argument("--revision", help="override the checkpoint revision")

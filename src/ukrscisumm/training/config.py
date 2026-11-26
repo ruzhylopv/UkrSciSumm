@@ -153,9 +153,7 @@ class TrainingOptions:
         try:
             section_summary_template(self.prompt_version)
         except FileNotFoundError as error:
-            raise ValueError(
-                f"Unknown prompt_version {self.prompt_version!r}"
-            ) from error
+            raise ValueError(f"Unknown prompt_version {self.prompt_version!r}") from error
         if self.method not in ("lora", "full"):
             raise ValueError("method must be lora or full")
         for name in (
@@ -283,9 +281,7 @@ def load_training_config(path: str | Path) -> TrainingConfig:
         )
     for name in ("model", "training"):
         if not isinstance(values.get(name), dict):
-            raise ValueError(
-                f"Invalid training configuration {path}: [{name}] table is required"
-            )
+            raise ValueError(f"Invalid training configuration {path}: [{name}] table is required")
     if not isinstance(values.get("lora", {}), dict):
         raise ValueError(f"Invalid training configuration {path}: lora must be a table")
     unknown_model_keys = set(values["model"]) - set(MODEL_KEYS)
