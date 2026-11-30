@@ -97,6 +97,29 @@ def test_the_synthetic_pair_aligns_both_chapters_and_the_conclusions(
     assert len({e["example_id"] for e in examples}) == len(examples)
 
 
+def test_a_summary_longer_than_its_chapter_is_flagged_and_kept(
+    layers: Layers, silver_document: dict[str, str]
+) -> None:
+    pages = load_pages(layers, silver_document["autoreferat"])
+    pages[1] = pages[1].replace(
+        "У другому розділі наведено результати.",
+        "У другому розділі наведено результати " + "методів і їх обговорення " * 10 + "докладно.",
+    )
+    write_pages(layers.documents / silver_document["autoreferat"] / "clean.jsonl", pages)
+    parsed(layers, silver_document)
+    pair = {
+        "pair_id": "p-1",
+        "dissertation": silver_document["dissertation"],
+        "autoreferat": silver_document["autoreferat"],
+    }
+    examples, _, _ = align_pair(layers, pair)
+    chapters = {e["chapter"]: e for e in examples if e["task"] == "chapter_summary"}
+    assert chapters[2]["compression_ratio"] < 1
+    assert "low_compression" in chapters[2]["warnings"]
+    assert chapters[1]["compression_ratio"] > 1
+    assert "low_compression" not in chapters[1]["warnings"]
+
+
 def test_a_summary_without_a_marker_is_recovered_by_the_chapter_title(
     layers: Layers, silver_document: dict[str, str]
 ) -> None:

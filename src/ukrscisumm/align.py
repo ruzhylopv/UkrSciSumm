@@ -579,9 +579,16 @@ def build_example(
     source_debris = debris_counts(source_view, source_start, source_end)
     target_debris = debris_counts(target_view, target_start, target_end)
     measures = measure_example(source, target)
-    minimum = load_settings().align.min_alignment_similarity
-    similarity = measures["lexical_similarity"]
-    warnings = ["low_similarity"] if similarity is not None and similarity < minimum else []
+    settings = load_settings().align
+    similarity, compression = measures["lexical_similarity"], measures["compression_ratio"]
+    warnings = [
+        name
+        for name, value, minimum in (
+            ("low_similarity", similarity, settings.min_alignment_similarity),
+            ("low_compression", compression, settings.min_compression_ratio),
+        )
+        if value is not None and value < minimum
+    ]
     digest = hashlib.sha256(
         f"{pair_id}:{candidate['task']}:{candidate['chapter']}:{candidate['point']}".encode()
     ).hexdigest()

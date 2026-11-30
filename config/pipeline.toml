@@ -60,3 +60,4 @@ validation_share = 0.1
 
 [align]
 min_alignment_similarity = 0.3
+min_compression_ratio = 1.0
