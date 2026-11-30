@@ -49,7 +49,7 @@ TEXT_PATTERNS = [
     (
         "autoreferat",
         re.compile(
-            r"\bавтореферат\b\W+дисертаці|^\W*\d*\W*загальна\W+характеристика\W+роботи", re.I
+            r"\b(авто)?реферат\b\W+дисертаці|^\W*\d*\W*загальна\W+характеристика\W+роботи", re.I
         ),
     ),
     ("dissertation", re.compile(r"кваліфікаційна\W+наукова\W+праця|\bдисертація\b", re.I)),
@@ -62,7 +62,9 @@ NAME_PATTERNS = [
     ),
     (
         "autoreferat",
-        re.compile(r"^aref|^ref[_\-. ]|^ar-|_a[kd]d(?![a-z])|автореф|autoref|avtoref", re.I),
+        re.compile(
+            r"^aref|^ref[_\-. ]|^ar-|_a[kd]d(?![a-z])|реферат|автореф|autoref|avtoref", re.I
+        ),
     ),
     (
         "dissertation",

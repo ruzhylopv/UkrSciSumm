@@ -126,6 +126,28 @@ def test_page_count_confirms_but_never_decides(
     assert decide_role(short).decided_by == "pages"
 
 
+@pytest.mark.parametrize(
+    ("file", "title"),
+    [
+        (
+            "Реферат_Буряк.pdf",
+            "БУРЯК КАТЕРИНА МИХАЙЛІВНА УДК 343. Реферат дисертації на здобуття наукового "
+            "ступеня доктора юридичних наук Одеса – 2025",
+        ),
+        ("Демедюк С.В._реферат_2026.pdf", None),
+    ],
+)
+def test_a_referat_of_a_doctoral_dissertation_is_an_autoreferat(
+    file: str, title: str | None
+) -> None:
+    signals = RoleSignals(
+        file=file, description="", pages=42, title=title, error=None, role_guess=None
+    )
+    decision = decide_role(signals)
+    assert decision.role == "autoreferat"
+    assert decision.decided_by == ("title" if title else "name")
+
+
 def test_role_guess_votes_only_for_a_single_pdf() -> None:
     signals = RoleSignals(
         file="file.pdf", description="", pages=24, title=None, error=None, role_guess=None
