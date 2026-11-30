@@ -11,7 +11,7 @@ from typing import Any
 import polars as pl
 
 from ukrscisumm.fetch import is_pdf, safe_name
-from ukrscisumm.glyphs import fix_glyphs, fix_latin_i, is_broken
+from ukrscisumm.glyphs import fix_encoding, fix_latin_i
 from ukrscisumm.models import DocumentRecord, FileRole, Receipt, RoleSignals
 from ukrscisumm.pdf import page_count, pdftotext
 from ukrscisumm.pipeline import (
@@ -166,7 +166,7 @@ def title_page(path: Path) -> str | None:
     """
     settings = load_settings().roles
     for page in pdftotext(path, is_layout=False, first_page=1, last_page=settings.title_pages):
-        text = unspace(squash(fix_latin_i(fix_glyphs(page) if is_broken(page) else page)))
+        text = unspace(squash(fix_latin_i(fix_encoding(page))))
         if len(text) >= settings.min_title_chars:
             return text
     return None

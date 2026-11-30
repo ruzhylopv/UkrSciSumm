@@ -9,7 +9,7 @@ from typing import Any
 
 from lingua import IsoCode639_1, LanguageDetector, LanguageDetectorBuilder
 
-from ukrscisumm.glyphs import fix_glyphs, fix_latin_i, is_broken
+from ukrscisumm.glyphs import fix_encoding, fix_latin_i, is_broken, is_misdecoded
 from ukrscisumm.models import DocumentRecord, DocumentText
 from ukrscisumm.pdf import pdftotext, pdftotext_version
 from ukrscisumm.pipeline import DocumentRejected, Layers, run_step, silver_docs, update_diagnostics
@@ -184,20 +184,24 @@ def extract_text(path: Path) -> tuple[list[str], list[str], list[list[int]], dic
 
     Returns:
         Raw pages, clean pages, paragraph starts per clean page and diagnostics: page count,
-        glyph-fixed pages, characters per page, needs_ocr for a scan, Cyrillic ratio before and
-        after cleaning, removed lines. A RuntimeError is raised when pdftotext cannot read the
-        PDF.
+        glyph-fixed and recoded pages, characters per page, needs_ocr for a scan, Cyrillic ratio
+        before and after cleaning, removed lines. A RuntimeError is raised when pdftotext cannot
+        read the PDF.
     """
     min_page_chars = load_settings().texts.min_page_chars
     raw = pdftotext(path)
     glyph_fixed_pages = [n for n, page in enumerate(raw, 1) if is_broken(page)]
-    fixed = [fix_latin_i(fix_glyphs(page) if is_broken(page) else page) for page in raw]
+    recoded_pages = [
+        n for n, page in enumerate(raw, 1) if not is_broken(page) and is_misdecoded(page)
+    ]
+    fixed = [fix_latin_i(fix_encoding(page)) for page in raw]
     clean, paragraphs, removed = clean_pages(fixed)
     chars = [len("".join(page.split())) for page in raw]
     median = statistics.median(chars) if chars else 0
     diagnostics = {
         "pages": len(raw),
         "glyph_fixed_pages": glyph_fixed_pages,
+        "recoded_pages": recoded_pages,
         "median_chars_per_page": median,
         "low_text_pages": [n for n, count in enumerate(chars, 1) if count < min_page_chars],
         "needs_ocr": median < min_page_chars,
@@ -332,9 +336,11 @@ def extract_document(layers: Layers, doc_id: str) -> str:
     update_diagnostics(layers, doc_id, "text", {**diagnostics, "pdftotext": pdftotext_version()})
     save_json(folder / "text.json", language)
     shares = " ".join(f"{code}={share}" for code, share in language.language_shares.items())
-    glyphs = diagnostics["glyph_fixed_pages"]
-    return f"{record.role} {diagnostics['pages']}p cyr={diagnostics['cyrillic_ratio']} {shares}" + (
-        f", glyphs fixed on {len(glyphs)}p" if glyphs else ""
+    glyphs, recoded = diagnostics["glyph_fixed_pages"], diagnostics["recoded_pages"]
+    return (
+        f"{record.role} {diagnostics['pages']}p cyr={diagnostics['cyrillic_ratio']} {shares}"
+        + (f", glyphs fixed on {len(glyphs)}p" if glyphs else "")
+        + (f", recoded from cp1251 on {len(recoded)}p" if recoded else "")
     )
 
 

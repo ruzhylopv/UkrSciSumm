@@ -1,7 +1,7 @@
 import pytest
 
 from ukrscisumm.degrees import field_for_code, parse_council, parse_degree
-from ukrscisumm.glyphs import fix_glyphs, fix_latin_i, is_broken
+from ukrscisumm.glyphs import fix_encoding, fix_glyphs, fix_latin_i, is_broken, is_misdecoded
 from ukrscisumm.text import cyrillic_ratio, is_ukrainian, squash, strip_name, translit, unspace
 
 
@@ -36,6 +36,35 @@ def test_is_ukrainian_rejects_russian() -> None:
 def test_cyrillic_ratio_of_empty_text_is_zero() -> None:
     assert cyrillic_ratio("") == 0
     assert cyrillic_ratio("аб cd") == 0.5
+
+
+@pytest.mark.parametrize(
+    ("page", "expected"),
+    [
+        ("ÓÊÐÀ¯ÍÑÜÊÈÉ ÍÀÓÊÎÂÎ-ÄÎÑË²ÄÍÈÉ ²ÍÑÒÈÒÓÒ", "УКРАЇНСЬКИЙ НАУКОВО-ДОСЛІДНИЙ ІНСТИТУТ"),
+        (
+            "Õàðê³âñüêèé íàóêîâî-äîñë³äíèé ³íñòèòóò – 2007 ð.",
+            "Харківський науково-дослідний інститут – 2007 р.",
+        ),
+        ("\x93Ïðèìåíåíèå ëàçåðîâ\x94", "“Применение лазеров”"),
+    ],
+)
+def test_fix_encoding_reads_cp1251_cyrillic_shown_as_cp1252(page: str, expected: str) -> None:
+    assert is_misdecoded(page)
+    assert fix_encoding(page) == expected
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "PÉCSI TUDOMÁNYEGYETEM BÖLCSÉSZETTUDOMÁNYI KAR Pszichológia Doktori Iskola",
+        "Український науково-дослідний інститут",
+        "Résumé",
+    ],
+)
+def test_fix_encoding_leaves_latin_with_accents_and_healthy_cyrillic(page: str) -> None:
+    assert not is_misdecoded(page)
+    assert fix_encoding(page) == page
 
 
 def test_fix_glyphs_repairs_shifted_cyrillic() -> None:
