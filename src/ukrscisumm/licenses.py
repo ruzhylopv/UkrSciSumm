@@ -437,7 +437,8 @@ def normalize_licenses(root: Path) -> pl.DataFrame:
     holders: dict[str, list[str]] = {}
     for row in pairs.iter_rows(named=True):
         holders[row["dissertation"]] = row["dissertation_items"]
-        holders[row["autoreferat"]] = row["autoreferat_items"]
+        if row["autoreferat"]:
+            holders[row["autoreferat"]] = row["autoreferat_items"]
     records = []
     for doc_id, items in sorted(holders.items()):
         held = [read_item_license(layers, item, files[doc_id], rules) for item in items]

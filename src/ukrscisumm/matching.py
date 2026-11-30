@@ -469,6 +469,23 @@ def harvested_partner(
     return {}
 
 
+def single_dissertations(unmatched: pl.DataFrame) -> pl.DataFrame:
+    """List the dissertations without an accepted partner as single units, whose own Ukrainian
+    annotation align uses as the target. A single's id is «s-» and the hex digits of its
+    document id.
+
+    Args:
+        unmatched: Unmatched documents from explain_unmatched.
+
+    Returns:
+        Columns pair_id and dissertation, one row per unmatched dissertation.
+    """
+    return unmatched.filter(pl.col("role") == "dissertation").select(
+        pl.concat_str(pl.lit("s-"), pl.col("doc_id").str.strip_prefix("d-")).alias("pair_id"),
+        pl.col("doc_id").alias("dissertation"),
+    )
+
+
 def write_report(layers: Layers, pairs: pl.DataFrame, unmatched: pl.DataFrame) -> None:
     """Write silver/pairs/_pairs.md: counts and the review queue with the evidence side by side, for
     filling in config/pair_overrides.toml.
@@ -504,8 +521,9 @@ def write_report(layers: Layers, pairs: pl.DataFrame, unmatched: pl.DataFrame) -
 
 def run_pairing(root: Path) -> None:
     """Silver step 7: block, featurize and score the candidate edges, match them one to one,
-    explain every unmatched document, assign the splits and write silver/pairs/edges.parquet,
-    pairs.parquet, unmatched.parquet, splits.parquet and _pairs.md.
+    explain every unmatched document, list the single dissertations, assign the splits and write
+    silver/pairs/edges.parquet, pairs.parquet, unmatched.parquet, singles.parquet, splits.parquet
+    and _pairs.md.
 
     Args:
         root: Data root.
@@ -518,11 +536,14 @@ def run_pairing(root: Path) -> None:
     unmatched = explain_unmatched(layers, documents, edges, pairs, variants, catalog)
     pairs.write_parquet(layers.pairs / "pairs.parquet")
     unmatched.write_parquet(layers.pairs / "unmatched.parquet")
-    write_splits(layers, build_splits(pairs, documents))
+    singles = single_dissertations(unmatched)
+    singles.write_parquet(layers.pairs / "singles.parquet")
+    write_splits(layers, build_splits(pairs, singles, documents))
     write_report(layers, pairs, unmatched)
     logger.info(
-        "pair: %s pairs, %d unmatched %s",
+        "pair: %s pairs, %d unmatched %s, %d single dissertations",
         dict(pairs.group_by("decision").len().iter_rows()),
         unmatched.height,
         dict(unmatched.group_by("reason").len().iter_rows()),
+        singles.height,
     )

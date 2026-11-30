@@ -7,6 +7,8 @@ from ukrscisumm import align
 from ukrscisumm.align import (
     EXAMPLE_SCHEMA,
     align_pair,
+    align_single,
+    annotation_body,
     candidate_examples,
     debris_counts,
     measure_example,
@@ -18,7 +20,7 @@ from ukrscisumm.document import Document
 from ukrscisumm.export import extractive_overlap, run_export, text_analytics
 from ukrscisumm.licenses import run_licenses
 from ukrscisumm.matching import run_pairing
-from ukrscisumm.models import Autoreferat, Dissertation
+from ukrscisumm.models import Autoreferat, Dissertation, Span
 from ukrscisumm.pipeline import Layers
 from ukrscisumm.storage import load_json, read_pages, write_pages
 from ukrscisumm.structure import recover_structure
@@ -186,6 +188,55 @@ def load_pages(layers: Layers, doc_id: str) -> list[str]:
     return [page["text"] for page in read_pages(layers.documents / doc_id / "clean.jsonl")]
 
 
+ANNOTATION_PAGE = (
+    "АНОТАЦІЯ\n"
+    "Буряк К. М. Теорія і практика запобігання злочинності у сімейній сфері\n"
+    "в Україні. – Кваліфікаційна наукова праця на правах рукопису.\n"
+    "Дисертація на здобуття наукового ступеня доктора юридичних наук за\n"
+    "спеціальністю 12.00.08. – Одеський державний університет, Одеса, 2025.\n"
+    "Дисертацію присвячено запобіганню злочинності у сімейній сфері.\n"
+    "Ключові слова: злочинність, сім’я, запобігання.\n"
+    "Buriak K. Theory and practice of preventing crime in the family sphere."
+)
+
+
+def test_annotation_body_drops_the_reference_the_keywords_and_what_follows(
+    layers: Layers,
+) -> None:
+    path = layers.documents / "d-annotation" / "clean.jsonl"
+    write_pages(path, [ANNOTATION_PAGE])
+    document = Document(path)
+    heading = len("АНОТАЦІЯ\n")
+    annotation = Span(start=heading, end=len(ANNOTATION_PAGE), text="", pages=[1, 1])
+    body = annotation_body(document, annotation)
+    assert body is not None
+    assert document.text[slice(*body)] == (
+        "Дисертацію присвячено запобіганню злочинності у сімейній сфері."
+    )
+    keywords_only = Span(
+        start=ANNOTATION_PAGE.index("Ключові"), end=len(ANNOTATION_PAGE), text="", pages=[1, 1]
+    )
+    assert annotation_body(document, keywords_only) is None
+
+
+def test_a_dissertation_without_a_pair_becomes_an_own_annotation_example(
+    layers: Layers, silver_document: dict[str, str]
+) -> None:
+    doc_id = silver_document["dissertation"]
+    pages = load_pages(layers, doc_id)
+    pages[0] = ANNOTATION_PAGE.replace("Buriak K.", "ABSTRACT\nBuriak K.")
+    write_pages(layers.documents / doc_id / "clean.jsonl", pages)
+    parsed(layers, silver_document)
+    examples, record, dropped = align_single(layers, {"pair_id": "s-1", "dissertation": doc_id})
+    assert [(e["task"], e["method"]) for e in examples] == [("annotation", "own_annotation")]
+    assert examples[0]["target_text"] == (
+        "Дисертацію присвячено запобіганню злочинності у сімейній сфері."
+    )
+    assert examples[0]["source_text"].startswith("Актуальність теми дослідження.")
+    assert "Буряк" not in examples[0]["source_text"]
+    assert record["autoreferat"] is None and record["examples"] == 1 and not dropped
+
+
 def test_a_bibliographic_footnote_at_the_bottom_of_a_page_is_counted(layers: Layers) -> None:
     body = [f"Рядок основного тексту номер {n} сторінки." for n in range(12)]
     page = "\n".join([*body, "12 Іваненко І. І. Назва праці. Київ, 2018. С. 45."])
@@ -243,7 +294,7 @@ def test_the_export_has_text_only_in_the_benchmark_and_splits_match_pairs(
     assert {"dissertation_license_id", "autoreferat_license_id"} <= set(manifest["counts"][0])
 
 
-def test_aligning_in_chunks_writes_the_examples_of_every_pair_in_order(
+def test_aligning_in_chunks_writes_the_examples_of_every_pair_and_single_in_order(
     layers: Layers, pairing_catalog: pl.DataFrame, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     layers.silver.mkdir(parents=True, exist_ok=True)
@@ -254,13 +305,18 @@ def test_aligning_in_chunks_writes_the_examples_of_every_pair_in_order(
     accepted = pl.read_parquet(layers.pairs / "pairs.parquet").filter(
         pl.col("decision") == "accepted"
     )
+    singles = pl.read_parquet(layers.pairs / "singles.parquet")
     expected = [
         example
         for pair in accepted.iter_rows(named=True)
         for example in align_pair(layers, pair)[0]
+    ] + [
+        example
+        for single in singles.iter_rows(named=True)
+        for example in align_single(layers, single)[0]
     ]
     written = pl.read_parquet(layers.alignments / "examples.parquet")
-    assert accepted.height > 1
+    assert accepted.height > 1 and singles.height > 0
     assert written.equals(pl.DataFrame(expected, schema=EXAMPLE_SCHEMA))
     assert not [path for path in (layers.alignments).iterdir() if path.is_dir()]
 
