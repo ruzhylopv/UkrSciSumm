@@ -120,6 +120,25 @@ def test_a_summary_longer_than_its_chapter_is_flagged_and_kept(
     assert "low_compression" not in chapters[1]["warnings"]
 
 
+def test_a_conclusion_copied_from_the_dissertation_is_flagged(
+    layers: Layers, silver_document: dict[str, str]
+) -> None:
+    pages = load_pages(layers, silver_document["autoreferat"])
+    pages[2] = "ВИСНОВКИ\n1. Перший висновок.\n2. Другий."
+    write_pages(layers.documents / silver_document["autoreferat"] / "clean.jsonl", pages)
+    parsed(layers, silver_document)
+    pair = {
+        "pair_id": "p-1",
+        "dissertation": silver_document["dissertation"],
+        "autoreferat": silver_document["autoreferat"],
+    }
+    examples, _, _ = align_pair(layers, pair)
+    points = {e["point"]: e for e in examples if e["task"] == "conclusions" and e["point"]}
+    assert points[1]["compression_ratio"] == 1
+    assert "low_compression" in points[1]["warnings"]
+    assert "low_compression" not in points[2]["warnings"]
+
+
 def test_a_summary_without_a_marker_is_recovered_by_the_chapter_title(
     layers: Layers, silver_document: dict[str, str]
 ) -> None:

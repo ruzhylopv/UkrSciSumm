@@ -187,8 +187,9 @@ class AlignSettings(BaseModel):
 
     Attributes:
         min_alignment_similarity: Lexical similarity below which an aligned example is flagged.
-        min_compression_ratio: Source words over target words below which an aligned example is
-            flagged, since a summary should be shorter than its source.
+        min_compression_ratio: Source words over target words at or below which an aligned
+            example is flagged, since a summary should be shorter than its source and a copy is
+            not a summary.
     """
 
     min_alignment_similarity: float

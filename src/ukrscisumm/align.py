@@ -581,13 +581,15 @@ def build_example(
     measures = measure_example(source, target)
     settings = load_settings().align
     similarity, compression = measures["lexical_similarity"], measures["compression_ratio"]
+    is_dissimilar = similarity is not None and similarity < settings.min_alignment_similarity
+    is_uncompressed = compression is not None and compression <= settings.min_compression_ratio
     warnings = [
         name
-        for name, value, minimum in (
-            ("low_similarity", similarity, settings.min_alignment_similarity),
-            ("low_compression", compression, settings.min_compression_ratio),
+        for name, is_flagged in (
+            ("low_similarity", is_dissimilar),
+            ("low_compression", is_uncompressed),
         )
-        if value is not None and value < minimum
+        if is_flagged
     ]
     digest = hashlib.sha256(
         f"{pair_id}:{candidate['task']}:{candidate['chapter']}:{candidate['point']}".encode()
