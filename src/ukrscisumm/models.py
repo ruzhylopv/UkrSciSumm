@@ -331,7 +331,8 @@ class ChapterSummary(Span):
     """The part of the autoreferat that summarizes one chapter.
 
     Attributes:
-        found_by: marker («У першому розділі») or title (a line starting with the chapter title).
+        found_by: marker («У першому розділі», «Розділ перший») or title (a line starting with
+            the chapter title).
     """
 
     found_by: str
