@@ -6,7 +6,7 @@ from typing import Annotated
 import typer
 
 from ukrscisumm.align import run_align
-from ukrscisumm.batches import run_batch, write_batches
+from ukrscisumm.batches import run_batch, run_batches, write_batches
 from ukrscisumm.calibration import run_pairing_eval
 from ukrscisumm.catalog import run_catalog
 from ukrscisumm.check import run_check
@@ -255,6 +255,18 @@ def align(root: RootOption = DATA_ROOT) -> None:
     run_align(root)
 
 
+@app.command("run-batches")
+def run_all_batches(
+    refresh: Annotated[
+        bool, typer.Option(help="Run every batch again, reprocessing documents with output.")
+    ] = False,
+    root: RootOption = DATA_ROOT,
+) -> None:
+    """Run every batch of manifests/batches in order like silver --batch, skipping the batches
+    this data root already pushed; rerun it after a stop to resume. The first failure stops it."""
+    run_batches(root, BATCHES, refresh)
+
+
 @app.command()
 def silver(
     refresh: RefreshOption = False,
@@ -266,17 +278,27 @@ def silver(
             "from the drive and mirroring its documents back."
         ),
     ] = None,
+    global_only: Annotated[
+        bool,
+        typer.Option(
+            help="Run only steps 6 to 8 over the silver outputs, after every batch has run, "
+            "since the batches delete the PDFs steps 1 to 5 read."
+        ),
+    ] = False,
 ) -> None:
     """Run the silver steps 1 to 8: classify, texts, meta, structure, check, catalog, pair, align.
     --refresh applies to the per-document steps 1 to 5."""
+    if batch and global_only:
+        raise typer.BadParameter("--batch and --global-only exclude each other")
     if batch:
         run_batch(root, BATCHES / f"{batch}.txt", refresh)
         return
-    run_classify(root, refresh)
-    run_texts(root, refresh)
-    run_meta(root, refresh)
-    run_structure(root, refresh)
-    run_check(root, refresh)
+    if not global_only:
+        run_classify(root, refresh)
+        run_texts(root, refresh)
+        run_meta(root, refresh)
+        run_structure(root, refresh)
+        run_check(root, refresh)
     run_catalog(root)
     run_pairing(root)
     run_align(root)

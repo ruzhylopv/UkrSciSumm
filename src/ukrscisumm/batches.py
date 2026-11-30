@@ -1,3 +1,4 @@
+import datetime
 import logging
 import subprocess
 from collections import Counter, defaultdict
@@ -237,7 +238,8 @@ def run_batch(root: Path, manifest: Path, should_refresh: bool = False) -> None:
     UKRSCISUMM_REMOTE_ITEMS. The steps classify, texts, meta, structure and check run on the
     batch's items and documents only, the summary goes to silver/_batches/{name}.json, the
     batch is mirrored to UKRSCISUMM_REMOTE, and the PDFs are deleted locally. The JSON files of
-    the items stay, for the global steps. A failure leaves the PDFs for the next run.
+    the items stay, for the global steps. Last, silver/_batches/_pushed/{name}.json records
+    that the batch finished. A failure leaves the PDFs for the next run.
 
     Args:
         root: Data root.
@@ -270,6 +272,10 @@ def run_batch(root: Path, manifest: Path, should_refresh: bool = False) -> None:
     push_batch(layers, name, doc_ids)
     for path in paths:
         (layers.bronze / path).unlink(missing_ok=True)
+    save_json(
+        layers.pushed / f"{name}.json",
+        {"batch": name, "pushed_at": datetime.datetime.now().isoformat(timespec="seconds")},
+    )
     logger.info(
         "batch %s: %d items, %d documents, %s",
         name,
@@ -277,3 +283,28 @@ def run_batch(root: Path, manifest: Path, should_refresh: bool = False) -> None:
         summary["documents"],
         summary["statuses"],
     )
+
+
+def run_batches(root: Path, folder: Path, should_refresh: bool = False) -> None:
+    """Run every batch list of a folder in name order with run_batch, skipping the batches this
+    data root already pushed, so a stopped run resumes where it left off. The first failing batch
+    stops the run and keeps its PDFs. With should_refresh every batch runs again.
+
+    Args:
+        root: Data root.
+        folder: Folder of the batch lists, {name}.txt.
+        should_refresh: Whether every batch runs again with the steps processing documents whose
+            output exists.
+    """
+    layers = Layers(root)
+    manifests = sorted(folder.glob("*.txt"))
+    pending = [
+        manifest
+        for manifest in manifests
+        if should_refresh or not (layers.pushed / f"{manifest.stem}.json").exists()
+    ]
+    logger.info("batches: %d of %d to run", len(pending), len(manifests))
+    for index, manifest in enumerate(pending, 1):
+        logger.info("batches: %d of %d, %s", index, len(pending), manifest.stem)
+        run_batch(root, manifest, should_refresh)
+    logger.info("batches: all %d done", len(manifests))

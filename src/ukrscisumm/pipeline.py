@@ -80,6 +80,12 @@ class Layers:
         return self.silver / "_batches"
 
     @property
+    def pushed(self) -> Path:
+        """Local record of every batch whose push to the drive finished, one JSON file per batch;
+        it stays local, so run_batches skips only what this data root pushed."""
+        return self.batches / "_pushed"
+
+    @property
     def pairs(self) -> Path:
         """Candidate edges, accepted pairs, unmatched documents and splits."""
         return self.silver / "pairs"

@@ -9,6 +9,8 @@ uv run ukrscisumm bronze                           # prefilter, fetch the candid
 uv run ukrscisumm subset                           # .data-dev: symlinks to the development subset
 uv run ukrscisumm batches                          # batch lists from the receipts on the drive
 uv run ukrscisumm silver --batch kpi-001           # steps 1 to 5 on one batch, synced with the drive
+uv run ukrscisumm run-batches                      # every batch not yet pushed, resumable
+uv run ukrscisumm silver --global-only             # catalog, pair, align after the last batch
 uv run ukrscisumm silver --root .data-dev          # classify, texts, meta, structure, check, catalog, pair, align
 uv run ukrscisumm pairing-eval --root .data-dev    # calibration set and witness cases
 uv run ukrscisumm gold --root .data-dev            # licenses, export
@@ -104,9 +106,12 @@ rclone copy drive:v1/bronze/_prefilter drive:v2/bronze/_prefilter
 03. runs `classify`, `texts`, `meta`, `structure` and `check` on the batch's items and documents only, `--refresh` passing to every step;
 04. writes `silver/_batches/{name}.json`: items, PDF files, documents, documents per role, dissertations and autoreferats per status (`ok`, `quarantined`, `incomplete`) and quarantined documents per step and reason;
 05. mirrors the batch to `UKRSCISUMM_REMOTE` with `rclone sync`: `silver/documents/{doc_id}/` and `quarantine/{doc_id}.json` of each of its documents and its summary end up there exactly as they are locally, deletions included, so a document a rerun moves between silver and quarantine leaves no stale copy; documents of other batches are never touched;
-06. deletes the PDFs locally. The JSON files of the items stay, for the global steps.
+06. deletes the PDFs locally. The JSON files of the items stay, for the global steps;
+07. records the finished batch in `silver/_batches/_pushed/{name}.json`, which stays local.
 
 A failure stops the run before the push and leaves the PDFs, so the next run of the batch resumes without downloading them again. One person runs batches at a time; `silver/_stages/` holds the last run only and stays local. A rerun without `--refresh` skips the documents whose outputs exist locally; on a laptop that did not run the batch, they are processed again. After a change to a step, rerun the affected batches with `--refresh`.
+
+**All batches.** `run-batches [--refresh]` runs every list of `manifests/batches/` in name order like `silver --batch`, skipping the batches recorded in `silver/_batches/_pushed/`, so after a stop or a failure the same command resumes with the first unfinished batch. The first failing batch stops the run. With `--refresh` every batch runs again. After the last batch, `silver --global-only` runs steps 6 to 8 (catalog, pair, align) over the silver outputs; plain `silver` would revisit steps 1 to 5, whose PDFs the batches deleted.
 
 ## Repositories: which serve a DSpace REST API
 

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from ukrscisumm import batches, classify
-from ukrscisumm.batches import cut_batches, run_batch
+from ukrscisumm.batches import cut_batches, run_batch, run_batches
 from ukrscisumm.classify import BronzeItem
 from ukrscisumm.models import Receipt, RoleSignals
 from ukrscisumm.pipeline import DocumentRejected, Layers, document_id, run_step, silver_docs
@@ -144,6 +144,8 @@ def test_batch_round_trips_through_the_drive(
         "quarantined": 1,
     }
     assert not list(local.bronze.glob("repo-*/*.pdf"))
+    assert load_json(local.pushed / "repo-001.json")["batch"] == "repo-001"
+    assert not any(path.startswith("silver/_batches/_pushed") for path in pushed)
     assert (local.bronze / "repo-1" / "receipt.json").exists()
     assert not (local.bronze / "repo-2" / "video.mp4").exists()
 
@@ -153,3 +155,34 @@ def test_batch_round_trips_through_the_drive(
     run_batch(local.root, manifest, should_refresh=True)
     assert quarantined not in snapshot(remote)
     assert "quarantine/d-other.json" in snapshot(remote)
+
+
+def test_run_batches_skips_pushed_batches_and_stops_at_the_first_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layers = Layers(tmp_path / "data")
+    folder = tmp_path / "batches"
+    for name in ("a-001", "b-001", "c-001", "d-001"):
+        write_text(folder / f"{name}.txt", "item\n")
+    save_json(layers.pushed / "a-001.json", {"batch": "a-001"})
+    calls: list[tuple[str, bool]] = []
+
+    def fake_run_batch(root: Path, manifest: Path, should_refresh: bool = False) -> None:
+        calls.append((manifest.stem, should_refresh))
+        if manifest.stem == "c-001" and not should_refresh:
+            raise RuntimeError("rclone failed")
+        save_json(layers.pushed / f"{manifest.stem}.json", {"batch": manifest.stem})
+
+    monkeypatch.setattr(batches, "run_batch", fake_run_batch)
+    with pytest.raises(RuntimeError):
+        run_batches(layers.root, folder)
+    assert calls == [("b-001", False), ("c-001", False)]
+
+    calls.clear()
+    with pytest.raises(RuntimeError):
+        run_batches(layers.root, folder)
+    assert calls == [("c-001", False)]
+
+    calls.clear()
+    run_batches(layers.root, folder, should_refresh=True)
+    assert calls == [(name, True) for name in ("a-001", "b-001", "c-001", "d-001")]
