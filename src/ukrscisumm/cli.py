@@ -1,3 +1,5 @@
+import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated
 
@@ -17,6 +19,14 @@ from ukrscisumm.fetch import (
     read_handle_list,
 )
 from ukrscisumm.funnel import write_funnel
+from ukrscisumm.inference import (
+    InferenceJob,
+    SummaryStrategy,
+    check_inference_inputs,
+    configure_model,
+    merge_inference_shards,
+    run_inference_shard,
+)
 from ukrscisumm.licenses import run_licenses
 from ukrscisumm.matching import run_gold
 from ukrscisumm.meta import run_meta
@@ -28,7 +38,10 @@ from ukrscisumm.settings import DATA_ROOT, REPOSITORY_ROOT, load_settings
 from ukrscisumm.stone import harvest_repositories
 from ukrscisumm.structure import run_structure
 from ukrscisumm.subset import draw_subset, materialize_subset, write_subset_manifest
+from ukrscisumm.summarization import load_summarization_config
+from ukrscisumm.summarization.prompts import section_summary_template
 from ukrscisumm.texts import run_texts
+from ukrscisumm.training.artifacts import describe_training_run
 
 app = typer.Typer(
     help="UkrSciSumm data pipeline: DSpace -> stone -> bronze -> silver.", no_args_is_help=True
@@ -37,7 +50,19 @@ app = typer.Typer(
 RootOption = Annotated[
     Path, typer.Option(help="Data root holding stone/, bronze/, silver/, quarantine/.")
 ]
+RequestsOption = Annotated[
+    Path,
+    typer.Option(
+        "--input",
+        help="Section requests, one JSON object per line: id and text, or id, pages_path, "
+        "start, end and optional heading_starts of a silver span.",
+    ),
+]
+RunDirectoryOption = Annotated[
+    Path, typer.Option(help="Run directory for shard records, manifests and summaries.jsonl.")
+]
 MANIFESTS = REPOSITORY_ROOT / "manifests"
+CONFIG = REPOSITORY_ROOT / "config"
 
 
 @app.callback()
@@ -274,3 +299,106 @@ def e2e(
         run_gold(root)
         platinum(skip_fetch, root)
     write_funnel(root)
+
+
+@app.command()
+def summarize(
+    input_path: RequestsOption,
+    output_dir: RunDirectoryOption,
+    model_config: Annotated[Path, typer.Option(help="Model TOML.")] = CONFIG / "lapa.toml",
+    summarization_config: Annotated[
+        Path, typer.Option(help="Summarization TOML of scientific summarization.")
+    ] = CONFIG
+    / "summarization.toml",
+    strategy: Annotated[
+        SummaryStrategy | None, typer.Option(help="Override the configured strategy.")
+    ] = None,
+    prompt_version: Annotated[
+        str | None,
+        typer.Option(
+            help="Write plain-text summaries with this section summary prompt, the one used "
+            "for fine-tuning, instead of scientific summarization."
+        ),
+    ] = None,
+    model_id: Annotated[
+        str | None, typer.Option(help="Override the checkpoint, such as a Full SFT model/ dir.")
+    ] = None,
+    revision: Annotated[str | None, typer.Option(help="Override the checkpoint revision.")] = None,
+    adapter_path: Annotated[
+        str | None, typer.Option(help="Attach a trained LoRA adapter/ dir without merging.")
+    ] = None,
+    local_files_only: Annotated[
+        bool, typer.Option(help="Load only local or cached model artifacts.")
+    ] = False,
+    max_new_tokens: Annotated[
+        str | None, typer.Option(help="Output token limit or auto, for --prompt-version.")
+    ] = None,
+    shard_index: Annotated[int, typer.Option(help="Zero-based worker index.")] = 0,
+    shard_count: Annotated[int, typer.Option(help="Workers sharing the requests.")] = 1,
+    resume: Annotated[
+        bool, typer.Option(help="Append to this worker's records, skipping completed requests.")
+    ] = False,
+    check_only: Annotated[
+        bool,
+        typer.Option(
+            help="Validate requests, sources, output state and the cached tokenizer without "
+            "loading weights, then exit."
+        ),
+    ] = False,
+) -> None:
+    """Summarize prepared sections with the configured model, one worker per GPU; each worker
+    takes the requests whose position modulo --shard-count equals --shard-index."""
+    if not 0 <= shard_index < shard_count:
+        raise typer.BadParameter("--shard-index must be at least 0 and below --shard-count")
+    if prompt_version is not None:
+        try:
+            section_summary_template(prompt_version)
+        except FileNotFoundError as error:
+            raise typer.BadParameter(f"Unknown --prompt-version {prompt_version!r}") from error
+    summarization = load_summarization_config(summarization_config)
+    if strategy is not None:
+        summarization = replace(summarization, strategy=strategy.value)
+    job = InferenceJob(
+        requests_path=input_path,
+        output_dir=output_dir,
+        model=configure_model(
+            model_config, model_id, revision, adapter_path, local_files_only, max_new_tokens
+        ),
+        summarization=summarization,
+        prompt_version=prompt_version,
+        config_paths=(model_config, summarization_config),
+        shard_index=shard_index,
+        shard_count=shard_count,
+        should_resume=resume,
+    )
+    if check_only:
+        report = check_inference_inputs(job)
+        typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
+        if report["invalid_requests"]:
+            raise typer.Exit(1)
+        return
+    run_inference_shard(job)
+
+
+@app.command()
+def merge_summaries(
+    input_path: RequestsOption,
+    output_dir: RunDirectoryOption,
+    shard_count: Annotated[int, typer.Option(help="Workers used for the run.")],
+    overwrite: Annotated[bool, typer.Option(help="Replace an existing summaries.jsonl.")] = False,
+) -> None:
+    """Merge the shard records of a run into summaries.jsonl in request order; exit with 1 when
+    a request failed or has no record."""
+    report = merge_inference_shards(input_path, output_dir, shard_count, overwrite)
+    typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
+    if report["missing"] or report["failed"]:
+        raise typer.Exit(1)
+
+
+@app.command()
+def checkpoints(
+    output_dir: Annotated[Path, typer.Argument(help="Training run directory.")],
+) -> None:
+    """Report the status, final artifacts and checkpoint completeness of a training run, with
+    the newest complete checkpoint to resume from."""
+    typer.echo(json.dumps(describe_training_run(output_dir), ensure_ascii=False, indent=2))
