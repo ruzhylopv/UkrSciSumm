@@ -19,6 +19,9 @@ from ukrscisumm.training.artifacts import (
     collect_code_revision,
     collect_hardware,
     collect_library_versions,
+    collect_scheduler_environment,
+    find_latest_complete_checkpoint,
+    find_missing_resume_state,
     list_checkpoints,
     measure_directory_size,
     utc_timestamp,
@@ -220,6 +223,84 @@ def _validate_inputs(config: TrainingConfig, train_dataset: Any, eval_dataset: A
         check_split_separation(train_dataset, eval_dataset)
 
 
+def resolve_resume_checkpoint(
+    output_dir: Path, resume_from_checkpoint: str | Path | bool | None
+) -> str | None:
+    """Select the trainer checkpoint a run continues from, refusing incomplete state.
+
+    A new run requires an output directory without checkpoints. True selects the newest
+    complete checkpoint, skipping newer ones interrupted while saving, for example at the
+    wall-time limit. An explicit checkpoint must be complete.
+
+    Args:
+        output_dir: Run directory.
+        resume_from_checkpoint: Checkpoint path, True for the newest complete checkpoint in
+            output_dir, or None or False to start a new run.
+
+    Returns:
+        The checkpoint path to resume from, or None for a new run.
+    """
+    checkpoints = list_checkpoints(output_dir)
+    if not resume_from_checkpoint:
+        if checkpoints:
+            raise FileExistsError(
+                f"{output_dir} already contains checkpoints; pass resume_from_checkpoint "
+                "to continue that run or choose a new output_dir"
+            )
+        return None
+    if resume_from_checkpoint is True:
+        latest = find_latest_complete_checkpoint(output_dir)
+        if latest is None:
+            raise FileNotFoundError(f"{output_dir} contains no complete checkpoint to resume")
+        skipped = checkpoints[checkpoints.index(latest) + 1 :]
+        if skipped:
+            logger.warning("Skipping incomplete checkpoints newer than %s: %s", latest, skipped)
+        return latest
+    missing = find_missing_resume_state(Path(resume_from_checkpoint))
+    if missing:
+        raise ValueError(f"Checkpoint {resume_from_checkpoint} is incomplete; missing {missing}")
+    return str(resume_from_checkpoint)
+
+
+def check_sft_inputs(
+    config: TrainingConfig,
+    train_dataset: Any,
+    eval_dataset: Any | None = None,
+    resume_from_checkpoint: str | Path | bool | None = None,
+) -> dict[str, object]:
+    """Validate a planned run with the trainer's own checks, without model or tokenizer.
+
+    Apply the output directory, resume, record, prompt, and split separation checks of
+    create_sft_trainer and train. Token lengths need TRL tokenization and are checked
+    when the trainer is created, before the first training step.
+
+    Args:
+        config: Validated model, method, and training settings.
+        train_dataset: Training split as a datasets.Dataset or IterableDataset.
+        eval_dataset: Optional separate validation split in the same schema.
+        resume_from_checkpoint: Resume selection passed to train().
+
+    Returns:
+        Method, output directory, selected checkpoint, and split row counts, or None counts
+        for streaming splits.
+    """
+    _validate_inputs(config, train_dataset, eval_dataset)
+    options = config.training
+    resume = resolve_resume_checkpoint(Path(options.output_dir), resume_from_checkpoint)
+    prepared = {
+        name: prepare_split(split, options.prompt_version)
+        for name, split in (("train", train_dataset), ("eval", eval_dataset))
+        if split is not None
+    }
+    rows = {name: len(split) if is_map_style(split) else None for name, split in prepared.items()}
+    return {
+        "method": options.method,
+        "output_dir": options.output_dir,
+        "resume_from_checkpoint": resume,
+        "rows": rows,
+    }
+
+
 def _describe_artifacts(output_dir: Path, method: TrainingMethod) -> dict[str, object]:
     return {
         "output_dir": str(output_dir),
@@ -278,6 +359,7 @@ def _build_metadata(
             "libraries": collect_library_versions(),
             "hardware": collect_hardware(),
             "code": collect_code_revision(),
+            "scheduler": collect_scheduler_environment(),
         },
         "artifacts": _describe_artifacts(Path(options.output_dir), options.method),
     }
@@ -365,31 +447,22 @@ class SupervisedTrainer:
     def train(self, resume_from_checkpoint: str | Path | bool | None = None) -> TrainingResult:
         """Run training, then save the final artifact, metrics, and run metadata.
 
-        Resuming requires a trainer checkpoint with model, optimizer, scheduler, and RNG
-        state. A final adapter or model export alone cannot resume training. Without
-        resume_from_checkpoint, an output directory that already contains checkpoints is
-        rejected. Under FSDP2 the final model is gathered into a full state dict before it
-        is written by the main process. A run that raises before the artifact is saved is
-        recorded as failed in run.json.
+        Resuming requires a complete trainer checkpoint with model, optimizer, scheduler,
+        and RNG state, selected by resolve_resume_checkpoint. A final adapter or model export
+        alone cannot resume training. Without resume_from_checkpoint, an output directory
+        that already contains checkpoints is rejected. Under FSDP2 the final model is
+        gathered into a full state dict before it is written by the main process. A run that
+        raises before the artifact is saved is recorded as failed in run.json.
 
         Args:
-            resume_from_checkpoint: Checkpoint path, True for the latest checkpoint in
-                output_dir, or None to start a new run.
+            resume_from_checkpoint: Checkpoint path, True for the newest complete checkpoint
+                in output_dir, or None to start a new run.
 
         Returns:
             Paths of the saved artifact and metadata with final metrics.
         """
         output_dir = self.output_dir
-        if list_checkpoints(output_dir) and not resume_from_checkpoint:
-            raise FileExistsError(
-                f"{output_dir} already contains checkpoints; pass resume_from_checkpoint "
-                "to continue that run or choose a new output_dir"
-            )
-        resume = (
-            str(resume_from_checkpoint)
-            if isinstance(resume_from_checkpoint, Path)
-            else resume_from_checkpoint
-        )
+        resume = resolve_resume_checkpoint(output_dir, resume_from_checkpoint)
         run_path, metrics_path = output_dir / RUN_FILE, output_dir / METRICS_FILE
         artifact_dir = output_dir / ARTIFACT_DIRECTORIES[self.method]
         is_main_process = self.is_main_process

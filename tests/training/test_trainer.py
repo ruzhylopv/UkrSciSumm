@@ -23,6 +23,7 @@ from ukrscisumm.training import (
     TrainingExample,
     TrainingOptions,
     TrainingResult,
+    check_sft_inputs,
     create_dataset,
     create_lora_trainer,
     create_sft_trainer,
@@ -182,6 +183,34 @@ def test_invalid_runs_are_rejected_before_model_loading(
         create_lora_trainer(build_config(tmp_path, tmp_path / "run"), build_examples("t"))
     with pytest.raises(ValueError, match="create_sft_trainer"):
         create_lora_trainer(build_config(tmp_path, tmp_path / "run", "full"), build_examples("t"))
+
+
+def test_preflight_applies_trainer_checks_without_loading_the_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Report split sizes and the resume target, and fail like train() on reused outputs."""
+    from ukrscisumm.training import trainer as module
+
+    def reject_loading(*arguments: object) -> None:
+        raise AssertionError("model must not load")
+
+    monkeypatch.setattr(module, "load_training_model", reject_loading)
+    output_dir = tmp_path / "run"
+    config = build_config(tmp_path, output_dir)
+    eval_split = build_examples("eval", 1, ("Окремий розділ для валідації.",))
+    assert check_sft_inputs(config, build_examples("train"), eval_split) == {
+        "method": "lora",
+        "output_dir": str(output_dir),
+        "resume_from_checkpoint": None,
+        "rows": {"train": 3, "eval": 1},
+    }
+    with pytest.raises(ValueError, match="split"):
+        check_sft_inputs(config, build_examples("train"), build_examples("train", 1))
+    (output_dir / "checkpoint-1").mkdir(parents=True)
+    with pytest.raises(FileExistsError, match="resume_from_checkpoint"):
+        check_sft_inputs(config, build_examples("train"))
+    with pytest.raises(FileNotFoundError, match="no complete checkpoint"):
+        check_sft_inputs(config, build_examples("train"), resume_from_checkpoint=True)
 
 
 def test_prompt_is_masked_and_completion_with_end_of_turn_is_supervised(

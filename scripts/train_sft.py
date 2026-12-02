@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from ukrscisumm.training import create_sft_trainer, load_training_config
+from ukrscisumm.training import check_sft_inputs, create_sft_trainer, load_training_config
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,16 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--max-steps", type=int, help="override training.max_steps")
     parser.add_argument(
         "--resume-from-checkpoint",
-        help="trainer checkpoint directory, or latest for the newest one in output_dir",
+        help="trainer checkpoint directory, or latest for the newest complete one in output_dir",
+    )
+    parser.add_argument(
+        "--check-only",
+        dest="is_check_only",
+        action="store_true",
+        help=(
+            "validate the configuration, datasets, output directory and resume checkpoint "
+            "without loading the model or tokenizer, then exit"
+        ),
     )
     arguments = parser.parse_args(argv)
     for path in (arguments.config, arguments.train_data, arguments.eval_data):
@@ -117,11 +126,16 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("Output directory: %s", Path(config.training.output_dir).resolve())
         train_dataset = load_split(arguments.train_data)
         eval_dataset = load_split(arguments.eval_data) if arguments.eval_data is not None else None
+        resume = arguments.resume_from_checkpoint
+        resume = True if resume == "latest" else resume
+        if arguments.is_check_only:
+            report = check_sft_inputs(config, train_dataset, eval_dataset, resume)
+            logger.info("Preflight passed: %s", json.dumps(report, ensure_ascii=False))
+            return 0
         trainer = create_sft_trainer(config, train_dataset, eval_dataset, arguments.dataset_version)
         if not trainer.is_main_process:
             logging.getLogger().setLevel(logging.WARNING)
-        resume = arguments.resume_from_checkpoint
-        result = trainer.train(resume_from_checkpoint=True if resume == "latest" else resume)
+        result = trainer.train(resume_from_checkpoint=resume)
     except ImportError as error:
         logger.error(
             "Training dependencies are unavailable: %s. Run uv sync --extra training "
