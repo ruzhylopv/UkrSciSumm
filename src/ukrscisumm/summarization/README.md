@@ -32,6 +32,31 @@ and page positions. Plain strings are also accepted, without PDF provenance.
 `result.source_references` identifies evidence; `result.document.lookup(source_id)`
 retrieves it. `result.to_dict()` exports settings, usage and execution metadata.
 
+## Batch command
+
+`ukrscisumm summarize` runs this pipeline over a JSONL request file, one worker per GPU:
+
+```bash
+uv run --locked --extra inference ukrscisumm summarize --input requests.jsonl \
+  --output-dir runs/summaries --shard-index 0 --shard-count 1
+uv run --locked ukrscisumm merge-summaries --input requests.jsonl \
+  --output-dir runs/summaries --shard-count 1
+```
+
+A request is `{"id": ..., "text": ...}` or a silver span
+`{"id": ..., "pages_path": ..., "start": ..., "end": ..., "heading_starts": [...]}` with
+`pages_path` relative to the request file. Worker i takes the requests whose position
+modulo `--shard-count` equals i and appends one record per request to its own shard file,
+recording failures and continuing; `--resume` skips completed requests and retries
+failed ones. Each worker writes a manifest with configuration hashes, versions, Git
+revision, Slurm allocation, and runtime. `merge-summaries` writes `summaries.jsonl` in
+request order and `summaries.report.json`, and exits with 1 when a request failed or has
+no record. `--check-only` validates requests, sources, existing shards, and the cached
+tokenizer without weights. `--adapter-path` and `--model-id` select a LoRA adapter or a
+Full SFT export; `--prompt-version` writes plain summaries with the fine-tuning prompt
+instead. Records hold summaries and source locators, never source text. JUPITER
+templates are in [docs/JUPITER.md](../../../docs/JUPITER.md).
+
 ## Strategies and budgets
 
 - `direct`: one request for the full section; fails if it exceeds the budget.
@@ -98,6 +123,6 @@ uv run --locked ty check src/ukrscisumm/llm src/ukrscisumm/summarization tests
 
 Tests use fake backends and require no GPU, network, credentials or model weights.
 Real Lapa/Docling quality and GH200 execution remain unverified. Source IDs enable
-traceability but do not prove factual support. Execution is sequential; batching,
-serving and evaluation metrics are outside this implementation. A trained LoRA adapter
+traceability but do not prove factual support. Execution within a worker is sequential;
+batched generation, serving and evaluation metrics are outside this implementation. A trained LoRA adapter
 is used by setting `adapter_path` in the model configuration.
