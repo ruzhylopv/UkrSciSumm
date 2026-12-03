@@ -38,6 +38,7 @@ GENERIC_HOST_LABELS = {
 }
 RETRY_STATUSES = (429, 500, 502, 503, 504)
 CHUNK_BYTES = 1 << 16
+MAX_NAME_BYTES = 255
 
 
 class ListingMethod(StrEnum):
@@ -146,6 +147,24 @@ def safe_name(name: str) -> str:
     return re.sub(r'[\\/:*?"<>|]', "_", name).strip() or "file.bin"
 
 
+def stored_name(name: str) -> str:
+    """Name a bronze file is stored under locally: the name itself, or for a name longer than the
+    255 bytes ext4 allows, its start, a hash of the whole name and its extension.
+
+    Args:
+        name: File name as the receipt records it.
+
+    Returns:
+        A file name of at most 255 bytes, distinct for distinct names.
+    """
+    if len(name.encode()) <= MAX_NAME_BYTES:
+        return name
+    path = Path(name)
+    tail = f"-{hashlib.sha256(name.encode()).hexdigest()[:12]}{path.suffix}"
+    room = MAX_NAME_BYTES - len(tail.encode())
+    return path.stem.encode()[:room].decode(errors="ignore") + tail
+
+
 def is_pdf(name: str) -> bool:
     """Check whether a file is a PDF by its extension.
 
@@ -195,7 +214,7 @@ def download_bitstream(
         Name, size, SHA-256 and whether the MD5 matches the repository checksum.
     """
     name = safe_name(bitstream["name"])
-    path = folder / name
+    path = folder / stored_name(name)
     sha256, md5 = hashlib.sha256(), hashlib.md5()
     response = session.get(bitstream["_links"]["content"]["href"], stream=True)
     with path.open("wb") as file:

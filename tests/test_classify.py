@@ -15,6 +15,7 @@ from ukrscisumm.classify import (
     run_classify,
     settle_owners,
 )
+from ukrscisumm.fetch import stored_name
 from ukrscisumm.models import RoleSignals
 from ukrscisumm.pipeline import Layers, document_id, load_stage, silver_docs
 from ukrscisumm.settings import load_settings
@@ -278,3 +279,41 @@ def test_catalog_lists_every_bronze_file_and_marks_the_owner(bronze: Layers) -> 
 def run_catalog_frame(layers: Layers) -> pl.DataFrame:
     run_catalog(layers.root)
     return pl.read_parquet(layers.silver / "_catalog.parquet")
+
+
+def test_classify_reads_a_long_named_pdf_from_its_stored_name(
+    layers: Layers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    long = (
+        "Зінченко В. А. Стратегічне управління конкурентною боротьбою підприємств на зовнішніх "
+        "ринках (на прикладі тракторосільгосп-машинобудування) дисертація.pdf"
+    )
+    folder = layers.bronze / "hneu-1"
+    save_json(folder / "item.json", {"metadata": {}})
+    save_json(folder / "bitstreams.json", [{"name": long}])
+    save_json(
+        folder / "receipt.json",
+        {
+            "given_url": "https://hdl.handle.net/1/hneu-1",
+            "handle_url": "https://example.org/handle/1/hneu-1",
+            "handle": "1/hneu-1",
+            "item_uuid": "uuid-hneu-1",
+            "api_base": "https://example.org/server/api",
+            "fetched_at": "2026-11-18T20:16:00+00:00",
+            "files": [{"name": long, "bytes": 1, "sha256": sha_of(long), "md5_ok": True}],
+        },
+    )
+    read: list[str] = []
+
+    def signals_of(path: Path, description: str) -> RoleSignals:
+        read.append(path.name)
+        return RoleSignals(
+            file=path.name, description=description, pages=200, title=None, error=None
+        )
+
+    monkeypatch.setattr(classify, "read_signals", signals_of)
+    monkeypatch.setattr(load_settings().pipeline, "workers", 1)
+    run_classify(layers.root)
+    record = load_json(layers.documents / document_id(sha_of(long)) / "document.json")
+    assert read == [stored_name(long)]
+    assert (record["file"], record["role"]) == (long, "dissertation")

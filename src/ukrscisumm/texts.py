@@ -9,6 +9,7 @@ from typing import Any
 
 from lingua import IsoCode639_1, LanguageDetector, LanguageDetectorBuilder
 
+from ukrscisumm.fetch import stored_name
 from ukrscisumm.glyphs import fix_encoding, fix_latin_i, is_broken, is_misdecoded
 from ukrscisumm.models import DocumentRecord, DocumentText
 from ukrscisumm.pdf import pdftotext, pdftotext_version
@@ -319,7 +320,7 @@ def extract_document(layers: Layers, doc_id: str) -> str:
     source = {"role": record.role, "owner": record.owner, "file": record.file}
     try:
         raw, clean, paragraphs, diagnostics = extract_text(
-            layers.bronze / record.owner / record.file
+            layers.bronze / record.owner / stored_name(record.file)
         )
     except RuntimeError as error:
         raise DocumentRejected("unreadable_pdf", {**source, "error": repr(error)}) from error

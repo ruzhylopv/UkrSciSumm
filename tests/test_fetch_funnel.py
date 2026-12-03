@@ -12,6 +12,7 @@ from ukrscisumm.fetch import (
     fetch_candidate,
     read_handle_list,
     safe_name,
+    stored_name,
 )
 from ukrscisumm.funnel import repository_funnel
 from ukrscisumm.models import Receipt
@@ -102,6 +103,21 @@ def test_fetch_candidate_uses_api_root_and_uuid_and_downloads_only_pdfs(tmp_path
 def test_safe_name_replaces_reserved_characters() -> None:
     assert safe_name("a/b:c?.pdf") == "a_b_c_.pdf"
     assert safe_name("  ") == "file.bin"
+
+
+def test_stored_name_shortens_only_names_longer_than_ext4_allows() -> None:
+    long = (
+        "Зінченко В. А. Стратегічне управління конкурентною боротьбою підприємств на зовнішніх "
+        "ринках (на прикладі тракторосільгосп-машинобудування) дисертація.pdf"
+    )
+    other = long.replace("Зінченко", "Зінчук")
+    assert len(long.encode()) > 255
+    assert stored_name("Дисертація.pdf") == "Дисертація.pdf"
+    assert len(stored_name(long).encode()) <= 255
+    assert stored_name(long).startswith("Зінченко В. А.")
+    assert stored_name(long).endswith(".pdf")
+    assert stored_name(long) == stored_name(long)
+    assert stored_name(long) != stored_name(other)
 
 
 def test_read_handle_list_skips_comments_and_duplicates(tmp_path: Path) -> None:

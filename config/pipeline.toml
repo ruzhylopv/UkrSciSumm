@@ -18,6 +18,10 @@ workers = 8
 
 [batches]
 max_gigabytes = 8
+transfers = 16
+checkers = 32
+drive_pacer_min_sleep = "10ms"
+drive_pacer_burst = 200
 
 [roles]
 title_pages = 3

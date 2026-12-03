@@ -10,7 +10,7 @@ from typing import Any
 
 import polars as pl
 
-from ukrscisumm.fetch import is_pdf, safe_name
+from ukrscisumm.fetch import is_pdf, safe_name, stored_name
 from ukrscisumm.glyphs import fix_encoding, fix_latin_i
 from ukrscisumm.models import DocumentRecord, FileRole, Receipt, RoleSignals
 from ukrscisumm.pdf import page_count, pdftotext
@@ -500,7 +500,7 @@ def classify_document(layers: Layers, documents: dict[str, list[Holder]], doc_id
     """
     holders = documents[doc_id]
     first = holders[0]
-    signals = read_signals(layers.bronze / first.item / first.file, first.description)
+    signals = read_signals(layers.bronze / first.item / stored_name(first.file), first.description)
     owner, owned_by = resolve_owner(holders, signals.title)
     record = build_record(holders, owner, owned_by, signals.pages, signals.title, signals.error)
     save_json(layers.documents / doc_id / "document.json", record)

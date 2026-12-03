@@ -3,16 +3,17 @@ import logging
 import subprocess
 from collections import Counter, defaultdict
 from collections.abc import Collection
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 from ukrscisumm.catalog import describe_document
 from ukrscisumm.check import run_check
 from ukrscisumm.classify import BronzeItem, read_bronze_items, run_classify
-from ukrscisumm.fetch import is_pdf, read_handle_list
+from ukrscisumm.fetch import is_pdf, read_handle_list, stored_name
 from ukrscisumm.meta import run_meta
 from ukrscisumm.pipeline import TEXT_ROLES, Layers, document_id
-from ukrscisumm.settings import REMOTE, REMOTE_ITEMS
+from ukrscisumm.settings import REMOTE, REMOTE_ITEMS, load_settings
 from ukrscisumm.storage import save_json, write_text
 from ukrscisumm.structure import run_structure
 from ukrscisumm.texts import run_texts
@@ -24,7 +25,8 @@ STATS = ("--stats", "1m", "--stats-one-line", "--stats-log-level", "NOTICE")
 
 
 def rclone(*arguments: str, lines: list[str] | None = None) -> None:
-    """Run the rclone binary, raising when it fails.
+    """Run the rclone binary with the parallelism and Google Drive pacing of [batches], raising
+    when it fails.
 
     Args:
         arguments: Command and arguments, such as copy, a source and a destination.
@@ -33,7 +35,14 @@ def rclone(*arguments: str, lines: list[str] | None = None) -> None:
     """
     logger.info("rclone %s", " ".join(arguments))
     stdin = "".join(f"{line}\n" for line in lines) if lines is not None else None
-    subprocess.run(["rclone", *arguments, *STATS], input=stdin, text=True, check=True)
+    settings = load_settings().batches
+    tuning = (
+        f"--transfers={settings.transfers}",
+        f"--checkers={settings.checkers}",
+        f"--drive-pacer-min-sleep={settings.drive_pacer_min_sleep}",
+        f"--drive-pacer-burst={settings.drive_pacer_burst}",
+    )
+    subprocess.run(["rclone", *arguments, *tuning, *STATS], input=stdin, text=True, check=True)
 
 
 def item_order(item: str) -> tuple[str, int, str]:
@@ -230,6 +239,117 @@ def push_batch(layers: Layers, name: str, doc_ids: Collection[str]) -> None:
     rclone("sync", str(layers.root), REMOTE, "--filter-from", "-", lines=rules)
 
 
+def pdf_documents(items: list[BronzeItem]) -> dict[str, str]:
+    """Map every PDF of the items to its document.
+
+    Args:
+        items: Fetched bronze items.
+
+    Returns:
+        Document id per local PDF path relative to bronze, {item}/{stored name}.
+    """
+    return {
+        f"{item.item}/{stored_name(file.name)}": document_id(file.sha256)
+        for item in items
+        for file in item.receipt.files
+        if is_pdf(file.name)
+    }
+
+
+def pull_batch(layers: Layers, names: list[str]) -> list[BronzeItem]:
+    """Pull what the per-document steps of one batch read: the harvested metadata and the
+    prefilter catalog from UKRSCISUMM_REMOTE, and the JSON files and PDFs of the batch's items
+    from UKRSCISUMM_REMOTE_ITEMS, including PDFs that Google Drive flags as malware or spam. A
+    PDF whose name is too long for the local disk is stored under its stored_name.
+
+    Args:
+        layers: Data layers.
+        names: Bronze item ids of the batch.
+
+    Returns:
+        The batch's fetched items.
+    """
+    for shared in (layers.metadata, layers.prefilter):
+        relative = shared.relative_to(layers.root).as_posix()
+        rclone("copy", f"{REMOTE}/{relative}", str(shared))
+    item_files = [*(f"+ /{item}/*.json" for item in names), "- **"]
+    rclone("copy", REMOTE_ITEMS, str(layers.bronze), "--filter-from", "-", lines=item_files)
+    items = read_bronze_items(layers, names)
+    pdfs = [
+        (item.item, file.name, stored_name(file.name))
+        for item in items
+        for file in item.receipt.files
+        if is_pdf(file.name)
+    ]
+    rclone(
+        "copy",
+        REMOTE_ITEMS,
+        str(layers.bronze),
+        "--files-from-raw",
+        "-",
+        "--drive-acknowledge-abuse",
+        lines=[f"{item}/{name}" for item, name, stored in pdfs if stored == name],
+    )
+    for item, name, stored in pdfs:
+        if stored != name:
+            target = str(layers.bronze / item / stored)
+            rclone("copyto", f"{REMOTE_ITEMS}/{item}/{name}", target, "--drive-acknowledge-abuse")
+    return items
+
+
+def process_batch(
+    root: Path, name: str, names: list[str], items: list[BronzeItem], should_refresh: bool
+) -> dict[str, Any]:
+    """Run the steps classify, texts, meta, structure and check on the pulled items of one batch
+    and its documents only, and write its summary to silver/_batches/{name}.json.
+
+    Args:
+        root: Data root.
+        name: Batch name.
+        names: Bronze item ids of the batch.
+        items: The batch's fetched items.
+        should_refresh: Whether the steps process documents whose output exists.
+
+    Returns:
+        The batch summary of summarize_batch.
+    """
+    layers = Layers(root)
+    doc_ids = set(pdf_documents(items).values())
+    run_classify(root, should_refresh, names)
+    for run_documents in (run_texts, run_meta, run_structure, run_check):
+        run_documents(root, should_refresh, doc_ids)
+    summary = summarize_batch(layers, name, items, doc_ids)
+    save_json(layers.batches / f"{name}.json", summary)
+    return summary
+
+
+def finish_batch(layers: Layers, items: list[BronzeItem], summary: dict[str, Any]) -> None:
+    """Mirror a processed batch to UKRSCISUMM_REMOTE, delete its PDFs locally and record in
+    silver/_batches/_pushed/{name}.json that it finished.
+
+    Args:
+        layers: Data layers.
+        items: The batch's fetched items.
+        summary: The batch summary of process_batch.
+    """
+    name = summary["batch"]
+    documents = pdf_documents(items)
+    push_batch(layers, name, set(documents.values()))
+    for path in documents:
+        (layers.bronze / path).unlink(missing_ok=True)
+    save_json(
+        layers.pushed / f"{name}.json",
+        {"batch": name, "pushed_at": datetime.datetime.now().isoformat(timespec="seconds")},
+    )
+    logger.info(
+        "batch %s: %d items, %d documents, %s",
+        name,
+        summary["items"],
+        summary["documents"],
+        summary["statuses"],
+    )
+
+
 def run_batch(root: Path, manifest: Path, should_refresh: bool = False) -> None:
     """Run the per-document silver steps over one batch and sync it with the drive.
 
@@ -247,48 +367,21 @@ def run_batch(root: Path, manifest: Path, should_refresh: bool = False) -> None:
         should_refresh: Whether the steps process documents whose output exists.
     """
     layers = Layers(root)
-    name = manifest.stem
     names = read_handle_list(manifest)
-    for shared in (layers.metadata, layers.prefilter):
-        relative = shared.relative_to(layers.root).as_posix()
-        rclone("copy", f"{REMOTE}/{relative}", str(shared))
-    item_files = [*(f"+ /{item}/*.json" for item in names), "- **"]
-    rclone("copy", REMOTE_ITEMS, str(layers.bronze), "--filter-from", "-", lines=item_files)
-    items = read_bronze_items(layers, names)
-    pdfs = [
-        (f"{item.item}/{file.name}", file.sha256)
-        for item in items
-        for file in item.receipt.files
-        if is_pdf(file.name)
-    ]
-    paths = [path for path, _ in pdfs]
-    rclone("copy", REMOTE_ITEMS, str(layers.bronze), "--files-from-raw", "-", lines=paths)
-    doc_ids = {document_id(sha256) for _, sha256 in pdfs}
-    run_classify(root, should_refresh, names)
-    for run_documents in (run_texts, run_meta, run_structure, run_check):
-        run_documents(root, should_refresh, doc_ids)
-    summary = summarize_batch(layers, name, items, doc_ids)
-    save_json(layers.batches / f"{name}.json", summary)
-    push_batch(layers, name, doc_ids)
-    for path in paths:
-        (layers.bronze / path).unlink(missing_ok=True)
-    save_json(
-        layers.pushed / f"{name}.json",
-        {"batch": name, "pushed_at": datetime.datetime.now().isoformat(timespec="seconds")},
-    )
-    logger.info(
-        "batch %s: %d items, %d documents, %s",
-        name,
-        summary["items"],
-        summary["documents"],
-        summary["statuses"],
-    )
+    items = pull_batch(layers, names)
+    summary = process_batch(root, manifest.stem, names, items, should_refresh)
+    finish_batch(layers, items, summary)
 
 
 def run_batches(root: Path, folder: Path, should_refresh: bool = False) -> None:
-    """Run every batch list of a folder in name order with run_batch, skipping the batches this
+    """Run every batch list of a folder in name order like run_batch, skipping the batches this
     data root already pushed, so a stopped run resumes where it left off. The first failing batch
     stops the run and keeps its PDFs. With should_refresh every batch runs again.
+
+    The transfers overlap the steps: while a batch is processed, the next batch is pulled and
+    the previous one is pushed, each in a background thread. A batch is pushed only after the
+    push of the previous one finished, so a failed push stops the run before the next push;
+    the batch processed meanwhile keeps its PDFs and outputs, and a rerun pushes it.
 
     Args:
         root: Data root.
@@ -304,7 +397,21 @@ def run_batches(root: Path, folder: Path, should_refresh: bool = False) -> None:
         if should_refresh or not (layers.pushed / f"{manifest.stem}.json").exists()
     ]
     logger.info("batches: %d of %d to run", len(pending), len(manifests))
-    for index, manifest in enumerate(pending, 1):
-        logger.info("batches: %d of %d, %s", index, len(pending), manifest.stem)
-        run_batch(root, manifest, should_refresh)
+    with ThreadPoolExecutor(1) as puller, ThreadPoolExecutor(1) as pusher:
+        pulls = [puller.submit(pull_batch, layers, read_handle_list(pending[0]))] if pending else []
+        pushes: list[Future[None]] = []
+        for index, manifest in enumerate(pending, 1):
+            logger.info("batches: %d of %d, %s", index, len(pending), manifest.stem)
+            items = pulls.pop().result()
+            pulls += [
+                puller.submit(pull_batch, layers, read_handle_list(upcoming))
+                for upcoming in pending[index : index + 1]
+            ]
+            names = read_handle_list(manifest)
+            summary = process_batch(root, manifest.stem, names, items, should_refresh)
+            for push in pushes:
+                push.result()
+            pushes = [pusher.submit(finish_batch, layers, items, summary)]
+        for push in pushes:
+            push.result()
     logger.info("batches: all %d done", len(manifests))

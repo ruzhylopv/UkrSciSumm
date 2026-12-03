@@ -68,9 +68,17 @@ class BatchSettings(BaseModel):
     Attributes:
         max_gigabytes: Largest total size of the PDFs of one batch, in 10^9 bytes; a group of
             items sharing a PDF larger than this forms a batch of its own.
+        transfers: Files rclone transfers in parallel.
+        checkers: Files rclone checks in parallel.
+        drive_pacer_min_sleep: Shortest pause between Google Drive API calls, such as «10ms».
+        drive_pacer_burst: Google Drive API calls allowed without a pause.
     """
 
     max_gigabytes: float
+    transfers: int
+    checkers: int
+    drive_pacer_min_sleep: str
+    drive_pacer_burst: int
 
 
 class RolesSettings(BaseModel):
