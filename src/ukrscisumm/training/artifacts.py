@@ -6,9 +6,35 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
+from decouple import config
+
 ARTIFACT_DIRECTORIES = {"lora": "adapter", "full": "model"}
 RUN_FILE = "run.json"
 METRICS_FILE = "metrics.json"
+TRAINER_STATE_FILE = "trainer_state.json"
+RESUME_STATE_FILES = (TRAINER_STATE_FILE, "scheduler.pt")
+OPTIMIZER_STATE_FILES = ("optimizer.pt", "optimizer_0/.metadata")
+SCHEDULER_VARIABLES = (
+    "SYSTEMNAME",
+    "SLURM_CLUSTER_NAME",
+    "SLURM_JOB_ID",
+    "SLURM_JOB_NAME",
+    "SLURM_JOB_ACCOUNT",
+    "SLURM_JOB_PARTITION",
+    "SLURM_JOB_RESERVATION",
+    "SLURM_JOB_NUM_NODES",
+    "SLURM_JOB_NODELIST",
+    "SLURM_NTASKS",
+    "SLURM_CPUS_PER_TASK",
+    "SLURM_JOB_GPUS",
+    "SLURM_GPUS_ON_NODE",
+    "SLURM_RESTART_COUNT",
+    "CUDA_VISIBLE_DEVICES",
+    "WORLD_SIZE",
+    "LOCAL_WORLD_SIZE",
+    "LOADEDMODULES",
+    "UKRSCISUMM_LAUNCHER",
+)
 LIBRARIES = (
     "ukrscisumm",
     "torch",
@@ -94,6 +120,18 @@ def collect_hardware() -> dict[str, object]:
     }
 
 
+def collect_scheduler_environment() -> dict[str, str | None]:
+    """Describe the batch allocation and launcher of the current process.
+
+    Only a fixed list of Slurm, JSC system, module, and launcher variables is read, so
+    credentials in the environment are never recorded.
+
+    Returns:
+        Variable names mapped to their values, or None outside a batch job.
+    """
+    return {name: config(name, default=None) for name in SCHEDULER_VARIABLES}
+
+
 def write_json(path: Path, payload: dict[str, object]) -> None:
     """Write a UTF-8 JSON record atomically.
 
@@ -137,3 +175,85 @@ def measure_directory_size(path: Path) -> int:
         Total size in bytes, or zero for a missing directory.
     """
     return sum(file.stat().st_size for file in path.rglob("*") if file.is_file())
+
+
+def find_missing_resume_state(checkpoint: Path) -> list[str]:
+    """List the trainer state a checkpoint lacks for an exact resume.
+
+    The trainer writes trainer_state.json after the model, optimizer, scheduler, and RNG
+    states, so a checkpoint interrupted while saving lacks it or records another step.
+    Transformers silently skips missing optimizer or scheduler files when resuming, which
+    would restart them from scratch, so they are required as well.
+
+    Args:
+        checkpoint: A checkpoint-N directory.
+
+    Returns:
+        Descriptions of missing or inconsistent state; empty for a complete checkpoint.
+    """
+    missing = [name for name in RESUME_STATE_FILES if not (checkpoint / name).is_file()]
+    if not any((checkpoint / name).is_file() for name in OPTIMIZER_STATE_FILES):
+        missing.append(" or ".join(OPTIMIZER_STATE_FILES))
+    if TRAINER_STATE_FILE in missing:
+        return missing
+    try:
+        state = json.loads((checkpoint / TRAINER_STATE_FILE).read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return [*missing, f"readable {TRAINER_STATE_FILE}"]
+    step = int(checkpoint.name.removeprefix("checkpoint-"))
+    if state.get("global_step") != step:
+        missing.append(f"{TRAINER_STATE_FILE} with global_step {step}")
+    return missing
+
+
+def find_latest_complete_checkpoint(output_dir: Path) -> str | None:
+    """Return the newest checkpoint holding complete trainer state.
+
+    Args:
+        output_dir: Run directory.
+
+    Returns:
+        The checkpoint path, or None when no checkpoint is complete.
+    """
+    complete = [
+        path for path in list_checkpoints(output_dir) if not find_missing_resume_state(Path(path))
+    ]
+    return complete[-1] if complete else None
+
+
+def describe_training_run(output_dir: Path) -> dict[str, object]:
+    """Summarize a run directory for monitoring and resume decisions without loading weights.
+
+    Args:
+        output_dir: Run directory written by the supervised trainer.
+
+    Returns:
+        Run status, final artifact presence, every checkpoint with its step, completeness,
+        missing state and size in bytes, and the newest complete checkpoint.
+    """
+    run_path = output_dir / RUN_FILE
+    run = json.loads(run_path.read_text(encoding="utf-8")) if run_path.is_file() else {}
+    artifacts = {
+        name: str(output_dir / name)
+        for name in ARTIFACT_DIRECTORIES.values()
+        if (output_dir / name).is_dir()
+    }
+    checkpoints = [
+        {
+            "path": path,
+            "step": int(Path(path).name.removeprefix("checkpoint-")),
+            "missing": find_missing_resume_state(Path(path)),
+            "bytes": measure_directory_size(Path(path)),
+        }
+        for path in list_checkpoints(output_dir)
+    ]
+    return {
+        "output_dir": str(output_dir),
+        "status": run.get("status"),
+        "method": run.get("method"),
+        "global_step": run.get("global_step"),
+        "resume_from_checkpoint": run.get("resume_from_checkpoint"),
+        "final_artifacts": artifacts,
+        "checkpoints": [{**item, "is_complete": not item["missing"]} for item in checkpoints],
+        "latest_complete_checkpoint": find_latest_complete_checkpoint(output_dir),
+    }

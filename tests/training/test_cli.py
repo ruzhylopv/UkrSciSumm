@@ -100,3 +100,29 @@ def test_cli_is_a_thin_wrapper_around_the_public_api(
     trainer.train.assert_called_once_with(resume_from_checkpoint=True)
     factory.side_effect = ValueError("2 train examples cannot be trained")
     assert script["main"](["--config", "config/lora.toml", "--train-data", str(train_path)]) == 1
+
+
+def test_check_only_validates_inputs_without_creating_a_trainer(
+    script: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run the preflight on the loaded splits and stop before model or tokenizer loading."""
+    train_path = tmp_path / "train.jsonl"
+    train_path.write_text("{}\n")
+    split = object()
+    check = MagicMock(return_value={"method": "lora", "rows": {"train": 1}})
+    factory = MagicMock()
+    monkeypatch.setitem(script["main"].__globals__, "check_sft_inputs", check)
+    monkeypatch.setitem(script["main"].__globals__, "create_sft_trainer", factory)
+    monkeypatch.setitem(script["main"].__globals__, "load_split", lambda path: split)
+    arguments = ["--config", "config/lora.toml", "--train-data", str(train_path), "--check-only"]
+    assert script["main"]([*arguments, "--resume-from-checkpoint", "latest"]) == 0
+    config, train_dataset, eval_dataset, resume = check.call_args.args
+    assert (config.training.method, train_dataset, eval_dataset, resume) == (
+        "lora",
+        split,
+        None,
+        True,
+    )
+    factory.assert_not_called()
+    check.side_effect = FileExistsError("run already contains checkpoints")
+    assert script["main"](arguments) == 1

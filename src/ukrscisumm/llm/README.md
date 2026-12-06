@@ -122,6 +122,10 @@ complete `HF_HUB_CACHE`, preserving snapshot symlinks and all weight shards.
 On the server, set `HF_HUB_OFFLINE=1` and add `--local-files-only --revision COMMIT`
 to the smoke command. Prepare Python dependencies separately for offline installation.
 
+For batch summarization on a cluster use `ukrscisumm summarize` (see
+[summarization](../summarization/README.md)); JUPITER job templates and staging are in
+[docs/JUPITER.md](../../../docs/JUPITER.md).
+
 Lapa's BF16 weights alone occupy roughly 24 GB; runtime allocations and KV cache
 require additional memory. Real Lapa loading, CUDA/BF16/SDPA execution, memory use,
 and Ukrainian output have not been verified on GH200. No local model downloads or

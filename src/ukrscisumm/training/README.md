@@ -36,6 +36,15 @@ uv run --locked --extra training torchrun --standalone --nproc-per-node 4 \
   --train-data train.jsonl --eval-data validation.jsonl
 ```
 
+Validate a planned run without loading the model or tokenizer: the output directory,
+resume checkpoint, records, prompt rendering, and split separation are checked as by
+training itself, then the command exits.
+
+```bash
+uv run --locked --extra training python scripts/train_sft.py --config config/lora.toml \
+  --train-data train.jsonl --eval-data validation.jsonl --check-only
+```
+
 Full SFT on four GPUs with FSDP2:
 
 ```bash
@@ -179,8 +188,13 @@ outputs/<run>/
 ```
 
 Resume an interrupted run with `--resume-from-checkpoint latest` and the same launcher
-configuration. A final artifact alone cannot resume training, and an existing artifact is
-never overwritten. Under FSDP2 checkpoints are sharded with distributed checkpointing;
+configuration. `latest` selects the newest complete checkpoint: `trainer_state.json`
+(written last) with the directory's step, `scheduler.pt`, and `optimizer.pt` or the FSDP2
+`optimizer_0/.metadata`. Newer checkpoints interrupted while saving are skipped with a
+warning, an explicit incomplete checkpoint is rejected, and Transformers would otherwise
+restart missing optimizer or scheduler state silently. `uv run --locked ukrscisumm checkpoints <run>` reports the run status, final artifacts, and each checkpoint's
+completeness without loading weights. A final artifact alone cannot resume training, and
+an existing artifact is never overwritten. Under FSDP2 checkpoints are sharded with distributed checkpointing;
 the final model is gathered into a full state dict and written by rank zero as
 safetensors with float32 weights, split into files above 50 GB. A Lapa 12B checkpoint
 is estimated at about 146 GB, so `config/full_sft.toml` keeps `save_total_limit = 1`.
@@ -189,7 +203,8 @@ is estimated at about 146 GB, so `config/full_sft.toml` keeps `save_total_limit 
 non-language, tied), objective and masking policy, prompt version and hash, data hashes
 and supervised token counts, batch, distributed and FSDP settings, precision, seed,
 runtime, GPU-hours, peak GPU memory per process, artifact type and size, library
-versions, Git commit, and hardware. Source texts are never stored.
+versions, Git commit, hardware, the Slurm allocation (`environment.scheduler`), and the
+resolved resume checkpoint. Source texts are never stored.
 
 ## Comparing base, LoRA, and Full SFT
 
@@ -226,6 +241,8 @@ Both methods have run only on CPU with a tiny model. Before real experiments:
 05. Export: load `model/` and `adapter/` with
     `scripts/smoke_test_lapa.py --run-model` and summarize a Ukrainian section.
 06. Profile 8K, 16K, and 32K token examples before choosing `max_seq_length`.
+
+Slurm templates and the checklist for JUPITER are in [docs/JUPITER.md](../../../docs/JUPITER.md).
 
 Not implemented: QLoRA, DeepSpeed, sequence packing, adapter merging, evaluation
 metrics, and continued pretraining.
