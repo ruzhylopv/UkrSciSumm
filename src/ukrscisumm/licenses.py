@@ -106,7 +106,7 @@ def items_behind_pairs(layers: Layers) -> pl.DataFrame:
     Returns:
         Column item, sorted.
     """
-    pairs = pl.read_parquet(layers.platinum / "alignments" / "pairs.parquet")
+    pairs = pl.read_parquet(layers.alignments / "pairs.parquet")
     items = pl.concat(
         [pairs["dissertation_items"].explode(), pairs["autoreferat_items"].explode()]
     ).drop_nulls()
@@ -114,9 +114,9 @@ def items_behind_pairs(layers: Layers) -> pl.DataFrame:
 
 
 def fetch_license(session: PoliteSession, layers: Layers, item: str) -> LicenseReceipt:
-    """Fetch the license of one item into licenses/{item}/: every bundle with its bitstreams in
-    bundles.json, the bitstreams of LICENSE and CC-LICENSE as files, and, last, receipt.json.
-    ORIGINAL, THUMBNAIL and TEXT bitstreams are listed, not downloaded.
+    """Fetch the license of one item into bronze/_licenses/{item}/: every bundle with its
+    bitstreams in bundles.json, the bitstreams of LICENSE and CC-LICENSE as files, and, last,
+    receipt.json. ORIGINAL, THUMBNAIL and TEXT bitstreams are listed, not downloaded.
 
     Args:
         session: HTTP session.
@@ -415,9 +415,9 @@ LICENSE_SCHEMA = {
 
 
 def normalize_licenses(root: Path) -> pl.DataFrame:
-    """Write platinum/licenses.parquet, one row per document of an aligned pair, and
-    licenses/_report.json with the counts per repository and the distinct deposit agreements
-    for review.
+    """Write silver/licenses.parquet, one row per document of an aligned pair, and
+    bronze/_licenses/_report.json with the counts per repository and the distinct deposit
+    agreements for review.
 
     Args:
         root: Data root.
@@ -427,7 +427,7 @@ def normalize_licenses(root: Path) -> pl.DataFrame:
     """
     layers = Layers(root)
     rules = load_license_rules()
-    pairs = pl.read_parquet(layers.platinum / "alignments" / "pairs.parquet")
+    pairs = pl.read_parquet(layers.alignments / "pairs.parquet")
     catalog = pl.read_parquet(layers.silver / "_catalog.parquet")
     files = dict(
         catalog.filter(pl.col("is_owner") & pl.col("doc_id").is_not_null())
@@ -437,14 +437,15 @@ def normalize_licenses(root: Path) -> pl.DataFrame:
     holders: dict[str, list[str]] = {}
     for row in pairs.iter_rows(named=True):
         holders[row["dissertation"]] = row["dissertation_items"]
-        holders[row["autoreferat"]] = row["autoreferat_items"]
+        if row["autoreferat"]:
+            holders[row["autoreferat"]] = row["autoreferat_items"]
     records = []
     for doc_id, items in sorted(holders.items()):
         held = [read_item_license(layers, item, files[doc_id], rules) for item in items]
         records.append({"doc_id": doc_id, **resolve_license(held, rules)})
     licenses = pl.DataFrame(records, schema=LICENSE_SCHEMA)
-    layers.platinum.mkdir(parents=True, exist_ok=True)
-    licenses.write_parquet(layers.platinum / "licenses.parquet")
+    layers.silver.mkdir(parents=True, exist_ok=True)
+    licenses.write_parquet(layers.silver / "licenses.parquet")
     write_license_report(layers, licenses, catalog)
     logger.info(
         "licenses: %d documents, %s",
@@ -455,8 +456,8 @@ def normalize_licenses(root: Path) -> pl.DataFrame:
 
 
 def write_license_report(layers: Layers, licenses: pl.DataFrame, catalog: pl.DataFrame) -> None:
-    """Write licenses/_report.json: items fetched and without a license bundle, license ids and
-    sources per repository, and every distinct deposit agreement with an example text.
+    """Write bronze/_licenses/_report.json: items fetched and without a license bundle, license
+    ids and sources per repository, and every distinct deposit agreement with an example text.
 
     Args:
         layers: Data layers.
@@ -505,8 +506,8 @@ def write_license_report(layers: Layers, licenses: pl.DataFrame, catalog: pl.Dat
 
 
 def run_licenses(root: Path, should_fetch: bool = True, should_refresh: bool = False) -> None:
-    """Platinum step 2: fetch the licenses of the items behind aligned pairs, then normalize them
-    into platinum/licenses.parquet.
+    """Gold step 1: fetch the licenses of the items behind aligned pairs into bronze/_licenses, then
+    normalize them into silver/licenses.parquet.
 
     Args:
         root: Data root.

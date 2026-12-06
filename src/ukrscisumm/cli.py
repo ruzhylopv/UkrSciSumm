@@ -5,6 +5,8 @@ from typing import Annotated
 
 import typer
 
+from ukrscisumm.align import run_align
+from ukrscisumm.batches import run_batch, run_batches, write_batches
 from ukrscisumm.calibration import run_pairing_eval
 from ukrscisumm.catalog import run_catalog
 from ukrscisumm.check import run_check
@@ -19,6 +21,7 @@ from ukrscisumm.fetch import (
     read_handle_list,
 )
 from ukrscisumm.funnel import write_funnel
+from ukrscisumm.harvest import harvest_repositories
 from ukrscisumm.inference import (
     InferenceJob,
     SummaryStrategy,
@@ -28,14 +31,12 @@ from ukrscisumm.inference import (
     run_inference_shard,
 )
 from ukrscisumm.licenses import run_licenses
-from ukrscisumm.matching import run_gold
+from ukrscisumm.matching import run_pairing
 from ukrscisumm.meta import run_meta
 from ukrscisumm.pipeline import Layers, configure_logging
-from ukrscisumm.platinum import run_align
 from ukrscisumm.prefilter import run_prefilter
 from ukrscisumm.repositories import filter_repositories
 from ukrscisumm.settings import DATA_ROOT, REPOSITORY_ROOT, load_settings
-from ukrscisumm.stone import harvest_repositories
 from ukrscisumm.structure import run_structure
 from ukrscisumm.subset import draw_subset, materialize_subset, write_subset_manifest
 from ukrscisumm.summarization import load_summarization_config
@@ -44,11 +45,11 @@ from ukrscisumm.texts import run_texts
 from ukrscisumm.training.artifacts import describe_training_run
 
 app = typer.Typer(
-    help="UkrSciSumm data pipeline: DSpace -> stone -> bronze -> silver.", no_args_is_help=True
+    help="UkrSciSumm data pipeline: DSpace -> bronze -> silver -> gold.", no_args_is_help=True
 )
 
 RootOption = Annotated[
-    Path, typer.Option(help="Data root holding stone/, bronze/, silver/, quarantine/.")
+    Path, typer.Option(help="Data root holding bronze/, silver/, gold/, quarantine/.")
 ]
 RequestsOption = Annotated[
     Path,
@@ -63,6 +64,7 @@ RunDirectoryOption = Annotated[
 ]
 MANIFESTS = REPOSITORY_ROOT / "manifests"
 CONFIG = REPOSITORY_ROOT / "config"
+BATCHES = MANIFESTS / "batches"
 
 
 @app.callback()
@@ -72,7 +74,7 @@ def main() -> None:
 
 
 @app.command()
-def stone(
+def harvest(
     source: Annotated[
         Path, typer.Option(help="DSpace REST API roots, one per line, «#» starts a comment.")
     ] = MANIFESTS
@@ -80,13 +82,13 @@ def stone(
     refresh: Annotated[bool, typer.Option(help="Harvest finished repositories again.")] = False,
     root: RootOption = DATA_ROOT,
 ) -> None:
-    """Harvest the metadata of every item of every repository into stone, no files."""
+    """Bronze: harvest the metadata of every repository item into bronze/_metadata, no files."""
     harvest_repositories(read_handle_list(source), Layers(root), load_settings().fetch, refresh)
 
 
 @app.command()
 def prefilter(root: RootOption = DATA_ROOT) -> None:
-    """Bronze step 1: flag dissertation and autoreferat candidates among the stone items."""
+    """Bronze: flag dissertation and autoreferat candidates among the harvested items."""
     run_prefilter(root)
 
 
@@ -112,8 +114,8 @@ def fetch(
     host: Annotated[str | None, typer.Option(help="Repository of bare handles and uuids.")] = None,
     root: RootOption = DATA_ROOT,
 ) -> None:
-    """Bronze step 2: fetch the prefilter candidates into bronze, as is; or the given items or
-    whole collections."""
+    """Bronze: fetch the prefilter candidates into bronze, as is; or the given items or whole
+    collections."""
     settings = load_settings().fetch
     if not (urls or from_file or collection):
         fetch_candidates(root, settings)
@@ -171,8 +173,19 @@ def subset(
 
 
 @app.command()
+def batches(
+    output: Annotated[Path, typer.Option(help="Folder of the batch lists.")] = BATCHES,
+    root: RootOption = DATA_ROOT,
+) -> None:
+    """Pull the receipts of the raw items from UKRSCISUMM_REMOTE_ITEMS and cut the items into
+    batch lists of one repository each, at most [batches] max_gigabytes of PDFs."""
+    write_batches(root, output, load_settings().batches.max_gigabytes)
+
+
+@app.command()
 def bronze(root: RootOption = DATA_ROOT) -> None:
-    """Run bronze steps 1 and 2: stone -> prefilter -> fetch."""
+    """Run the bronze steps prefilter and fetch over the harvested metadata; harvest is slow and
+    runs on its own."""
     run_prefilter(root)
     fetch_candidates(root, load_settings().fetch)
 
@@ -184,7 +197,7 @@ def classify(
     ] = False,
     root: RootOption = DATA_ROOT,
 ) -> None:
-    """Step 1: classify every bronze PDF as a document; incremental, see --refresh."""
+    """Silver step 1: classify every bronze PDF as a document; incremental, see --refresh."""
     run_classify(root, refresh)
 
 
@@ -195,7 +208,7 @@ def texts(
     ] = False,
     root: RootOption = DATA_ROOT,
 ) -> None:
-    """Step 2: extract page-level text per document, detect its language and run quality
+    """Silver step 2: extract page-level text per document, detect its language and run quality
     checks; incremental, see --refresh."""
     run_texts(root, refresh)
 
@@ -207,44 +220,88 @@ RefreshOption = Annotated[
 
 @app.command()
 def meta(refresh: RefreshOption = False, root: RootOption = DATA_ROOT) -> None:
-    """Step 3: collect metadata and match keys into meta.json per document."""
+    """Silver step 3: collect metadata and match keys into meta.json per document."""
     run_meta(root, refresh)
 
 
 @app.command()
 def structure(refresh: RefreshOption = False, root: RootOption = DATA_ROOT) -> None:
-    """Step 4: recover the structure of every dissertation and autoreferat on its own."""
+    """Silver step 4: recover the structure of every dissertation and autoreferat on its own."""
     run_structure(root, refresh)
 
 
 @app.command()
 def check(refresh: RefreshOption = False, root: RootOption = DATA_ROOT) -> None:
-    """Step 5: identity checks that quarantine, quality checks that only flag."""
+    """Silver step 5: identity checks that quarantine, quality checks that only flag."""
     run_check(root, refresh)
 
 
 @app.command()
 def catalog(root: RootOption = DATA_ROOT) -> None:
-    """Step 6: write silver/_catalog.parquet, one row per bronze file with its match keys."""
+    """Silver step 6: write silver/_catalog.parquet, one row per bronze file and its keys."""
     run_catalog(root)
 
 
 @app.command()
-def silver(refresh: RefreshOption = False, root: RootOption = DATA_ROOT) -> None:
-    """Run the silver steps 1 to 6: classify, texts, meta, structure, check, catalog."""
-    run_classify(root, refresh)
-    run_texts(root, refresh)
-    run_meta(root, refresh)
-    run_structure(root, refresh)
-    run_check(root, refresh)
-    run_catalog(root)
+def pair(root: RootOption = DATA_ROOT) -> None:
+    """Silver step 7: candidate edges with features and scores, one-to-one matching, unmatched
+    documents with reasons, author-grouped splits in silver/pairs."""
+    run_pairing(root)
 
 
 @app.command()
-def gold(root: RootOption = DATA_ROOT) -> None:
-    """Gold: candidate edges with features and scores, one-to-one matching, unmatched documents
-    with reasons, author-grouped splits."""
-    run_gold(root)
+def align(root: RootOption = DATA_ROOT) -> None:
+    """Silver step 8: align the accepted pairs into examples in silver/alignments."""
+    run_align(root)
+
+
+@app.command("run-batches")
+def run_all_batches(
+    refresh: Annotated[
+        bool, typer.Option(help="Run every batch again, reprocessing documents with output.")
+    ] = False,
+    root: RootOption = DATA_ROOT,
+) -> None:
+    """Run every batch of manifests/batches in order like silver --batch, skipping the batches
+    this data root already pushed; rerun it after a stop to resume. The first failure stops it."""
+    run_batches(root, BATCHES, refresh)
+
+
+@app.command()
+def silver(
+    refresh: RefreshOption = False,
+    root: RootOption = DATA_ROOT,
+    batch: Annotated[
+        str | None,
+        typer.Option(
+            help="Run only steps 1 to 5 on this batch of manifests/batches, pulling its items "
+            "from the drive and mirroring its documents back."
+        ),
+    ] = None,
+    global_only: Annotated[
+        bool,
+        typer.Option(
+            help="Run only steps 6 to 8 over the silver outputs, after every batch has run, "
+            "since the batches delete the PDFs steps 1 to 5 read."
+        ),
+    ] = False,
+) -> None:
+    """Run the silver steps 1 to 8: classify, texts, meta, structure, check, catalog, pair, align.
+    --refresh applies to the per-document steps 1 to 5."""
+    if batch and global_only:
+        raise typer.BadParameter("--batch and --global-only exclude each other")
+    if batch:
+        run_batch(root, BATCHES / f"{batch}.txt", refresh)
+        return
+    if not global_only:
+        run_classify(root, refresh)
+        run_texts(root, refresh)
+        run_meta(root, refresh)
+        run_structure(root, refresh)
+        run_check(root, refresh)
+    run_catalog(root)
+    run_pairing(root)
+    run_align(root)
 
 
 @app.command()
@@ -255,7 +312,7 @@ def pairing_eval(
     / "eval",
     root: RootOption = DATA_ROOT,
 ) -> None:
-    """Score the calibration set and the witness cases against the gold outputs of a root."""
+    """Score the calibration set and the witness cases against the pairs of a root."""
     run_pairing_eval(root, output)
 
 
@@ -265,21 +322,26 @@ def licenses(
     skip_fetch: Annotated[bool, typer.Option(help="Do not use the network.")] = False,
     root: RootOption = DATA_ROOT,
 ) -> None:
-    """Fetch the licenses of the items behind aligned pairs, then normalize them into
-    platinum/licenses.parquet."""
+    """Gold step 1: fetch the licenses of the items behind aligned pairs into bronze/_licenses,
+    then normalize them into silver/licenses.parquet."""
     run_licenses(root, not skip_fetch, refresh)
 
 
 @app.command()
-def platinum(
+def export(root: RootOption = DATA_ROOT) -> None:
+    """Gold step 2: export the benchmark and the analytics without source text into gold/."""
+    run_export(root)
+
+
+@app.command()
+def gold(
     skip_licenses_fetch: Annotated[
         bool, typer.Option(help="Do not fetch licenses, use the receipts on disk.")
     ] = False,
     root: RootOption = DATA_ROOT,
 ) -> None:
-    """Platinum: align the accepted pairs into examples, fetch and normalize their licenses, then
-    export the benchmark and the analytics without source text."""
-    run_align(root)
+    """Run the gold steps: fetch and normalize the licenses of the aligned pairs, then export the
+    benchmark and the analytics without source text."""
     run_licenses(root, not skip_licenses_fetch)
     run_export(root)
 
@@ -290,14 +352,13 @@ def e2e(
     report_only: Annotated[bool, typer.Option(help="Run nothing, only count from disk.")] = False,
     root: RootOption = DATA_ROOT,
 ) -> None:
-    """Run bronze (prefilter, fetch), silver, gold, platinum and the funnel over the bronze of the
-    data root."""
+    """Run bronze (prefilter, fetch), silver, gold and the funnel over the bronze of the data
+    root."""
     if not report_only:
         if not skip_fetch:
             bronze(root)
         silver(False, root)
-        run_gold(root)
-        platinum(skip_fetch, root)
+        gold(skip_fetch, root)
     write_funnel(root)
 
 

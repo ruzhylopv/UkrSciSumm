@@ -152,7 +152,7 @@ def draw_subset(root: Path, target_items: int) -> list[str]:
     and seeded author blocks filling the rest of the target.
 
     Args:
-        root: Full data root with stone, the prefilter catalog and bronze.
+        root: Full data root with the harvested metadata, the prefilter catalog and bronze.
         target_items: Approximate number of items wanted.
 
     Returns:
@@ -220,7 +220,7 @@ def link(path: Path, source: Path) -> None:
 
 
 def materialize_subset(source_root: Path, target_root: Path, names: list[str]) -> None:
-    """Build a data root of relative symlinks: stone and the prefilter folder whole, and one
+    """Build a data root of relative symlinks: the metadata and prefilter folders whole, and one
     bronze folder per listed name. Links to items no longer listed are removed; nothing is copied
     and the source root is never changed.
 
@@ -230,7 +230,7 @@ def materialize_subset(source_root: Path, target_root: Path, names: list[str]) -
         names: Bronze folder names to link.
     """
     source, target = Layers(source_root), Layers(target_root)
-    link(target.stone, source.stone)
+    link(target.metadata, source.metadata)
     link(target.prefilter, source.prefilter)
     listed = set(names)
     target.bronze.mkdir(parents=True, exist_ok=True)

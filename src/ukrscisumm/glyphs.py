@@ -31,6 +31,13 @@ GLYPH_TABLE = {
     **{code: chr(code + 0x1D6) for code in SHIFTED},
     **{ord(glyph): char for glyph, char in GLYPH_EXTRAS.items()},
 }
+MISDECODED_LETTERS = range(0x00C0, 0x0100)
+RECODE_TABLE = {
+    ord(char): bytes([byte]).decode("cp1251")
+    for byte in range(0x80, 0x100)
+    if bytes([byte]).decode("cp1251", errors="ignore")
+    for char in {chr(byte), bytes([byte]).decode("cp1252", errors="ignore") or chr(byte)}
+}
 
 
 def is_shifted(char: str) -> bool:
@@ -73,6 +80,52 @@ def fix_glyphs(text: str) -> str:
         The text with real Cyrillic codepoints.
     """
     return text.translate(GLYPH_TABLE)
+
+
+def is_misdecoded(page: str) -> bool:
+    """Check whether a page is cp1251 Cyrillic read as cp1252 («ÓÊÐÀ¯ÍÑÜÊÈÉ» for «УКРАЇНСЬКИЙ»):
+    at least MIN_BROKEN letters in À..ÿ, which make up most of its letters. Hungarian or French
+    text has such letters only among plain Latin ones, so it is left alone.
+
+    Args:
+        page: Page text.
+
+    Returns:
+        Whether the page needs recode_cp1251.
+    """
+    misdecoded = sum(ord(char) in MISDECODED_LETTERS for char in page)
+    return misdecoded >= MIN_BROKEN and misdecoded * 2 > sum(map(str.isalpha, page))
+
+
+def recode_cp1251(text: str) -> str:
+    """Read cp1252 characters, and the Latin-1 control characters pdftotext emits for bytes
+    0x80..0x9F, back as the cp1251 bytes an old 8-bit Cyrillic font meant. Only call on pages
+    detected as misdecoded: the table also changes healthy Latin-1 letters.
+
+    Args:
+        text: Page text.
+
+    Returns:
+        The text with real Cyrillic codepoints.
+    """
+    return text.translate(RECODE_TABLE)
+
+
+def fix_encoding(page: str) -> str:
+    """Undo the broken font mapping a page shows, if any: shifted Cyrillic or cp1251 read as
+    cp1252.
+
+    Args:
+        page: Page text.
+
+    Returns:
+        The page with real Cyrillic codepoints.
+    """
+    if is_broken(page):
+        return fix_glyphs(page)
+    if is_misdecoded(page):
+        return recode_cp1251(page)
+    return page
 
 
 def fix_latin_i(text: str) -> str:

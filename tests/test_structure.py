@@ -129,6 +129,32 @@ def test_check_fails_without_structure_output(
         check_document(layers, silver_document["dissertation"])
 
 
+def test_autoreferat_finds_chapter_summaries_marked_with_a_trailing_ordinal(
+    layers: Layers,
+) -> None:
+    write_pages(
+        layers.documents / "d-trailing" / "clean.jsonl",
+        [
+            "ЗАГАЛЬНА ХАРАКТЕРИСТИКА РОБОТИ\nДисертація складається з двох розділів.",
+            "ОСНОВНИЙ ЗМІСТ РОБОТИ\nУ Вступі обґрунтовано актуальність теми.\n"
+            "Розділ перший «Правосуб’єктність дитини» складається з 2-х підрозділів.\n"
+            "Підрозділ 1.1. «Поняття дитини» присвячено терміну.\n"
+            "Розділ другий «Управління майном» складається з 2-х підрозділів.\n"
+            "У підрозділі 2.1. розглянуто історію, як зазначено в розділі першому.",
+        ],
+    )
+    autoreferat, warnings = parse_autoreferat(
+        Document(layers.documents / "d-trailing" / "clean.jsonl")
+    )
+    assert "no chapter summaries" not in warnings
+    assert sorted(autoreferat.chapter_summaries) == ["1", "2"]
+    assert autoreferat.chapter_summaries["1"].text.startswith("Розділ перший")
+    assert autoreferat.chapter_summaries["1"].text.endswith("присвячено терміну.")
+    assert autoreferat.chapter_summaries["2"].text.startswith("Розділ другий")
+    assert autoreferat.introduction_summary is not None
+    assert autoreferat.introduction_summary.text == "У Вступі обґрунтовано актуальність теми."
+
+
 def test_autoreferat_with_broken_headings_passes_identity_by_the_manuscript_sentence(
     layers: Layers,
 ) -> None:

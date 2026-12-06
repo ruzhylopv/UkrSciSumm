@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 import requests
 
 from ukrscisumm.fetch import PoliteSession, hal_list
-from ukrscisumm.models import StoneReceipt
+from ukrscisumm.models import HarvestReceipt
 from ukrscisumm.pipeline import Layers
 from ukrscisumm.settings import FetchSettings
 from ukrscisumm.storage import save_json
@@ -28,16 +28,16 @@ def utc_now() -> str:
 
 
 def repository_folder(layers: Layers, api_root: str) -> Path:
-    """Return the stone folder of a repository, named after the host of its API root.
+    """Return the metadata folder of a repository, named after the host of its API root.
 
     Args:
         layers: Data layers.
         api_root: REST API root of the repository.
 
     Returns:
-        stone/{netloc}/.
+        bronze/_metadata/{netloc}/.
     """
-    return layers.stone / urlparse(api_root).netloc
+    return layers.metadata / urlparse(api_root).netloc
 
 
 def harvest_collections(session: PoliteSession, api_root: str) -> dict[str, dict[str, str]]:
@@ -74,7 +74,7 @@ def harvest_collections(session: PoliteSession, api_root: str) -> dict[str, dict
 
 
 def compact_item(found: dict[str, Any]) -> dict[str, Any]:
-    """Reduce a discovery search hit to the item fields stone keeps.
+    """Reduce a discovery search hit to the item fields the harvest keeps.
 
     Args:
         found: Raw search result object with the item and its embedded owning collection.
@@ -120,9 +120,10 @@ def read_partial_pages(path: Path) -> list[dict[str, Any]]:
 
 def harvest_repository(
     api_root: str, layers: Layers, settings: FetchSettings, should_refresh: bool = False
-) -> StoneReceipt:
-    """Harvest the metadata of every item of a repository into stone/{netloc}/: collections.json,
-    items.jsonl.gz and, last, receipt.json. A finished repository is skipped unless refreshed.
+) -> HarvestReceipt:
+    """Harvest the metadata of every item of a repository into bronze/_metadata/{netloc}/:
+    collections.json, items.jsonl.gz and, last, receipt.json. A finished repository is skipped
+    unless refreshed.
 
     Items are listed with the discovery search sorted by accession date ascending, so items added
     during the harvest go to the end and earlier pages stay put. Every page is appended to
@@ -142,7 +143,7 @@ def harvest_repository(
     receipt_path, partial_path = folder / "receipt.json", folder / "items.partial.jsonl"
     if receipt_path.exists() and not should_refresh:
         logger.info("%s: already harvested, skipping", api_root)
-        return StoneReceipt.model_validate_json(receipt_path.read_text(encoding="utf-8"))
+        return HarvestReceipt.model_validate_json(receipt_path.read_text(encoding="utf-8"))
     receipt_path.unlink(missing_ok=True)
     if should_refresh:
         partial_path.unlink(missing_ok=True)
@@ -183,7 +184,7 @@ def harvest_repository(
     }
     with gzip.open(folder / "items.jsonl.gz", "wt", encoding="utf-8") as file:
         file.writelines(json.dumps(item, ensure_ascii=False) + "\n" for item in items.values())
-    receipt = StoneReceipt(
+    receipt = HarvestReceipt(
         api_root=api_root,
         started_at=started_at,
         finished_at=utc_now(),
@@ -205,7 +206,7 @@ def harvest_repository(
 
 def harvest_repositories(
     api_roots: list[str], layers: Layers, settings: FetchSettings, should_refresh: bool = False
-) -> list[StoneReceipt]:
+) -> list[HarvestReceipt]:
     """Harvest repositories in parallel, each with its own polite session, going on after a
     failure; rerunning the same command resumes the failed and interrupted ones.
 
@@ -219,7 +220,7 @@ def harvest_repositories(
         Receipts of the finished harvests.
     """
 
-    def harvest(api_root: str) -> StoneReceipt | None:
+    def harvest(api_root: str) -> HarvestReceipt | None:
         try:
             return harvest_repository(api_root, layers, settings, should_refresh)
         except (requests.RequestException, KeyError, ValueError, OSError) as error:
@@ -230,7 +231,7 @@ def harvest_repositories(
         outcomes = list(executor.map(harvest, api_roots))
     receipts = [receipt for receipt in outcomes if receipt]
     logger.info(
-        "stone: %d of %d repositories harvested, %d items",
+        "harvest: %d of %d repositories harvested, %d items",
         len(receipts),
         len(api_roots),
         sum(receipt.items for receipt in receipts),

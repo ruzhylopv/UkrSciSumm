@@ -230,9 +230,9 @@ __marimo__/
 .data-local
 .data-full
 
-/gold/
-/platinum/alignments/
-/platinum/benchmark/
-/licenses/
+/silver/pairs/
+/silver/alignments/
+/gold/benchmark/
+/bronze/_licenses/
 
 outputs/

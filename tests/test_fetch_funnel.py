@@ -12,6 +12,7 @@ from ukrscisumm.fetch import (
     fetch_candidate,
     read_handle_list,
     safe_name,
+    stored_name,
 )
 from ukrscisumm.funnel import repository_funnel
 from ukrscisumm.models import Receipt
@@ -104,6 +105,21 @@ def test_safe_name_replaces_reserved_characters() -> None:
     assert safe_name("  ") == "file.bin"
 
 
+def test_stored_name_shortens_only_names_longer_than_ext4_allows() -> None:
+    long = (
+        "Зінченко В. А. Стратегічне управління конкурентною боротьбою підприємств на зовнішніх "
+        "ринках (на прикладі тракторосільгосп-машинобудування) дисертація.pdf"
+    )
+    other = long.replace("Зінченко", "Зінчук")
+    assert len(long.encode()) > 255
+    assert stored_name("Дисертація.pdf") == "Дисертація.pdf"
+    assert len(stored_name(long).encode()) <= 255
+    assert stored_name(long).startswith("Зінченко В. А.")
+    assert stored_name(long).endswith(".pdf")
+    assert stored_name(long) == stored_name(long)
+    assert stored_name(long) != stored_name(other)
+
+
 def test_read_handle_list_skips_comments_and_duplicates(tmp_path: Path) -> None:
     path = tmp_path / "handles.txt"
     path.write_text(
@@ -147,13 +163,13 @@ def test_funnel_counts_items_files_and_documents_per_repository() -> None:
         catalog_row(b, "b-1", "d-3", role="autoreferat", is_owner=False),
     ]
     catalog = pl.DataFrame(rows, schema_overrides={"flagged": pl.List(pl.String)})
-    stone = pl.DataFrame(
-        {"repository": [a], "stone_items": [100], "candidates": [5]},
-        schema={"repository": pl.String, "stone_items": pl.UInt32, "candidates": pl.UInt32},
+    harvested = pl.DataFrame(
+        {"repository": [a], "harvested_items": [100], "candidates": [5]},
+        schema={"repository": pl.String, "harvested_items": pl.UInt32, "candidates": pl.UInt32},
     )
-    funnel = repository_funnel(catalog, stone).to_dicts()
+    funnel = repository_funnel(catalog, harvested).to_dicts()
     first, second = funnel
-    assert (first["stone_items"], first["candidates"], first["bronze_items"]) == (100, 5, 3)
+    assert (first["harvested_items"], first["candidates"], first["bronze_items"]) == (100, 5, 3)
     assert (first["items_without_files"], first["files"], first["pdfs"]) == (1, 4, 4)
     assert (first["documents"], first["dissertation"], first["autoreferat"]) == (4, 1, 2)
     assert (first["review"], first["ok"], first["quarantined"], first["flagged"]) == (1, 2, 1, 0)

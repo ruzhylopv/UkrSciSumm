@@ -3,6 +3,8 @@ import polars as pl
 from ukrscisumm.settings import load_settings
 from ukrscisumm.splits import TestAuthors, assign_split, build_splits
 
+NO_SINGLES = pl.DataFrame(schema={"pair_id": pl.String, "dissertation": pl.String})
+
 
 def pairs_of(*authors: str) -> tuple[pl.DataFrame, pl.DataFrame]:
     pairs = pl.DataFrame(
@@ -35,7 +37,7 @@ def test_assignment_is_deterministic_and_covers_the_three_splits() -> None:
 
 def test_all_pairs_of_one_author_share_a_split() -> None:
     pairs, documents = pairs_of("мічурін|ео", "мічурін|ео", "боснюк|оп")
-    splits = build_splits(pairs, documents, TestAuthors())
+    splits = build_splits(pairs, NO_SINGLES, documents, TestAuthors())
     by_author = splits.group_by("author_key").agg(pl.col("split").n_unique())
     assert by_author["split"].to_list() == [1] * by_author.height
 
@@ -43,7 +45,7 @@ def test_all_pairs_of_one_author_share_a_split() -> None:
 def test_only_accepted_pairs_get_a_split() -> None:
     pairs, documents = pairs_of("мічурін|ео", "боснюк|оп")
     pairs = pairs.with_columns(decision=pl.Series(["accepted", "review"]))
-    assert build_splits(pairs, documents, TestAuthors())["pair_id"].to_list() == ["p-0"]
+    assert build_splits(pairs, NO_SINGLES, documents, TestAuthors())["pair_id"].to_list() == ["p-0"]
 
 
 def test_a_frozen_author_stays_in_test_when_its_pair_id_changes() -> None:
@@ -57,7 +59,7 @@ def test_a_frozen_author_stays_in_test_when_its_pair_id_changes() -> None:
     for pair_number in (1, 2):
         pairs, documents = pairs_of(author)
         pairs = pairs.with_columns(pair_id=pl.lit(f"p-new{pair_number}"))
-        assert build_splits(pairs, documents, frozen)["split"].to_list() == ["test"]
+        assert build_splits(pairs, NO_SINGLES, documents, frozen)["split"].to_list() == ["test"]
 
 
 def test_after_publication_the_hash_moves_nobody_into_test() -> None:
@@ -65,3 +67,15 @@ def test_after_publication_the_hash_moves_nobody_into_test() -> None:
     published = TestAuthors(is_published=True)
     authors = [f"автор{n}|аб" for n in range(300)]
     assert "test" not in {assign_split(author, settings, published) for author in authors}
+
+
+def test_a_single_dissertation_shares_the_split_of_its_authors_pair() -> None:
+    pairs, documents = pairs_of("мічурін|ео", "боснюк|оп")
+    documents = pl.concat(
+        [documents, pl.DataFrame({"doc_id": ["d-single"], "author_key": ["мічурін|ео"]})]
+    )
+    singles = pl.DataFrame({"pair_id": ["s-single"], "dissertation": ["d-single"]})
+    splits = build_splits(pairs, singles, documents, TestAuthors())
+    by_unit = dict(splits.select("pair_id", "split").iter_rows())
+    assert set(by_unit) == {"p-0", "p-1", "s-single"}
+    assert by_unit["s-single"] == by_unit["p-0"]

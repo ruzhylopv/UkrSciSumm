@@ -3,6 +3,7 @@ import logging
 import re
 from collections import Counter
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -10,7 +11,7 @@ from typing import Any
 import polars as pl
 
 from ukrscisumm.document import Document
-from ukrscisumm.models import Autoreferat, Chapter, Dissertation
+from ukrscisumm.models import Autoreferat, Chapter, Dissertation, Span
 from ukrscisumm.pipeline import Layers
 from ukrscisumm.sections import ignore_case
 from ukrscisumm.settings import load_settings
@@ -239,6 +240,12 @@ WORD = re.compile(r"[^\W\d_]{4,}")
 NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
 SHORT_LINE_LETTERS = re.compile(r"[^\W\d_]{3,}")
 ANNOTATION_LANGUAGE = "uk"
+ANNOTATION_REFERENCE = re.compile(
+    r"[\s\S]{0,600}?\bдисертаці\w*\s+на\s+здобуття\b"
+    r"[\s\S]{0,600}?\b(?:19|20)\d{2}\b\s*(?:р\.)?\s*\.",
+    re.I,
+)
+ANNOTATION_KEYWORDS = re.compile(r"(?:^|(?<=[.!?] ))\s*ключові\s+слова\b", re.I | re.M)
 ALIGN_CHUNK_PAIRS = 100
 PARQUET_ROW_GROUP_ROWS = 1000
 EXAMPLE_SCHEMA = {
@@ -475,6 +482,54 @@ def chapter_span(chapter: Chapter) -> tuple[int, int] | None:
     return chapter.body.start, end
 
 
+def annotation_body(document: Document, annotation: Span) -> tuple[int, int] | None:
+    """Find the summary inside an annotation: after the bibliographic reference it opens with
+    («Прізвище І. Б. Назва. – Кваліфікаційна наукова праця на правах рукопису. Дисертація на
+    здобуття … – Місто, 2025.») and before its keywords («Ключові слова: …») and anything after
+    them, such as an abstract in another language the parser did not separate.
+
+    Args:
+        document: The clean text holding the annotation.
+        annotation: The annotation section.
+
+    Returns:
+        Start and end offsets of the summary, None when nothing is left.
+    """
+    text = document.text[annotation.start : annotation.end]
+    reference = ANNOTATION_REFERENCE.match(text)
+    start = reference.end() if reference else 0
+    keywords = ANNOTATION_KEYWORDS.search(text, start)
+    end = keywords.start() if keywords else len(text)
+    body = text[start:end]
+    if not body.strip():
+        return None
+    start += len(body) - len(body.lstrip())
+    end -= len(body) - len(body.rstrip())
+    return annotation.start + start, annotation.start + end
+
+
+def body_span(dissertation: Dissertation) -> tuple[int, int] | None:
+    """Find the source span of an annotation: the dissertation from its introduction, or its
+    first chapter without one, to the end of its general conclusions, or of its last chapter.
+
+    Args:
+        dissertation: Parsed dissertation.
+
+    Returns:
+        Start and end offsets, None without an introduction and chapters.
+    """
+    first = dissertation.introduction.start if dissertation.introduction else None
+    if first is None and dissertation.chapters:
+        first = dissertation.chapters[0].start
+    conclusions = dissertation.conclusions
+    last = (
+        conclusions.end
+        if conclusions
+        else (dissertation.chapters[-1].end if dissertation.chapters else None)
+    )
+    return (first, last) if first is not None and last is not None else None
+
+
 def candidate_examples(
     dissertation: Dissertation,
     autoreferat: Autoreferat,
@@ -535,22 +590,49 @@ def candidate_examples(
                 for source, target in zip(own.items, theirs.items, strict=True)
             ]
     annotation = autoreferat.annotations.get(ANNOTATION_LANGUAGE)
-    first = dissertation.introduction.start if dissertation.introduction else None
-    if first is None and dissertation.chapters:
-        first = dissertation.chapters[0].start
-    last = own.end if own else (dissertation.chapters[-1].end if dissertation.chapters else None)
-    if annotation and first is not None and last is not None:
+    source = body_span(dissertation)
+    target = annotation_body(autoreferat_document, annotation) if annotation else None
+    if source and target:
         examples.append(
             {
                 "task": "annotation",
                 "chapter": None,
                 "point": None,
                 "method": "section",
-                "source": (first, last),
-                "target": (annotation.start, annotation.end),
+                "source": source,
+                "target": target,
             }
         )
     return examples
+
+
+def single_candidates(dissertation: Dissertation, document: Document) -> list[dict[str, Any]]:
+    """List the source and target spans of a single dissertation: its body against its own
+    Ukrainian annotation, which a dissertation without an autoreferat, such as a PhD, carries.
+
+    Args:
+        dissertation: Parsed dissertation.
+        document: Its clean text.
+
+    Returns:
+        One candidate dict like those of candidate_examples, or none without an annotation or a
+        body; source and target are both offsets into the dissertation.
+    """
+    annotation = dissertation.annotation_uk
+    source = body_span(dissertation)
+    target = annotation_body(document, annotation) if annotation else None
+    if not (source and target):
+        return []
+    return [
+        {
+            "task": "annotation",
+            "chapter": None,
+            "point": None,
+            "method": "own_annotation",
+            "source": source,
+            "target": target,
+        }
+    ]
 
 
 def build_example(
@@ -579,9 +661,18 @@ def build_example(
     source_debris = debris_counts(source_view, source_start, source_end)
     target_debris = debris_counts(target_view, target_start, target_end)
     measures = measure_example(source, target)
-    minimum = load_settings().platinum.min_alignment_similarity
-    similarity = measures["lexical_similarity"]
-    warnings = ["low_similarity"] if similarity is not None and similarity < minimum else []
+    settings = load_settings().align
+    similarity, compression = measures["lexical_similarity"], measures["compression_ratio"]
+    is_dissimilar = similarity is not None and similarity < settings.min_alignment_similarity
+    is_uncompressed = compression is not None and compression <= settings.min_compression_ratio
+    warnings = [
+        name
+        for name, is_flagged in (
+            ("low_similarity", is_dissimilar),
+            ("low_compression", is_uncompressed),
+        )
+        if is_flagged
+    ]
     digest = hashlib.sha256(
         f"{pair_id}:{candidate['task']}:{candidate['chapter']}:{candidate['point']}".encode()
     ).hexdigest()
@@ -633,6 +724,35 @@ def is_ukrainian_example(example: dict[str, Any]) -> bool:
     )
 
 
+def build_examples(
+    pair_id: str,
+    source_view: DocumentView,
+    target_view: DocumentView,
+    candidates: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], Counter[str]]:
+    """Build the examples of one pair or single dissertation, dropping those with another
+    language on either side.
+
+    Args:
+        pair_id: Pair id, or the id of a single dissertation.
+        source_view: The dissertation.
+        target_view: The document holding the targets.
+        candidates: Spans from candidate_examples or single_candidates.
+
+    Returns:
+        The kept examples and the counts of examples dropped by reason.
+    """
+    dropped: Counter[str] = Counter()
+    examples = []
+    for candidate in candidates:
+        example = build_example(pair_id, source_view, target_view, candidate)
+        if is_ukrainian_example(example):
+            examples.append(example)
+        else:
+            dropped[f"not_ukrainian_{candidate['task']}"] += 1
+    return examples, dropped
+
+
 def align_pair(
     layers: Layers, pair: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], dict[str, Any], Counter[str]]:
@@ -640,7 +760,7 @@ def align_pair(
 
     Args:
         layers: Data layers.
-        pair: Row of gold/pairs.parquet.
+        pair: Row of silver/pairs/pairs.parquet.
 
     Returns:
         The kept examples, the pair record (chapter numbers, summary numbers, whether they match,
@@ -653,14 +773,7 @@ def align_pair(
     source_view = read_view(layers, dissertation_id)
     target_view = read_view(layers, autoreferat_id)
     candidates = candidate_examples(dissertation, autoreferat, target_view.document)
-    dropped: Counter[str] = Counter()
-    examples = []
-    for candidate in candidates:
-        example = build_example(pair["pair_id"], source_view, target_view, candidate)
-        if is_ukrainian_example(example):
-            examples.append(example)
-        else:
-            dropped[f"not_ukrainian_{candidate['task']}"] += 1
+    examples, dropped = build_examples(pair["pair_id"], source_view, target_view, candidates)
     chapter_numbers = [chapter.n for chapter in dissertation.chapters]
     summary_numbers = sorted(map(int, autoreferat.chapter_summaries))
     record = {
@@ -670,6 +783,38 @@ def align_pair(
         "chapters": len(chapter_numbers),
         "summaries": len(summary_numbers),
         "is_chapters_match": bool(chapter_numbers) and chapter_numbers == summary_numbers,
+        "examples": len(examples),
+    }
+    return examples, record, dropped
+
+
+def align_single(
+    layers: Layers, single: dict[str, Any]
+) -> tuple[list[dict[str, Any]], dict[str, Any], Counter[str]]:
+    """Align one single dissertation into its own annotation example.
+
+    Args:
+        layers: Data layers.
+        single: Row of silver/pairs/singles.parquet.
+
+    Returns:
+        The kept examples, the record (like a pair record, without an autoreferat, summaries or
+        a chapter match) and the counts of examples dropped by reason.
+    """
+    doc_id = single["dissertation"]
+    dissertation = Dissertation.model_validate(
+        load_json(layers.documents / doc_id / "structure.json")
+    )
+    view = read_view(layers, doc_id)
+    candidates = single_candidates(dissertation, view.document)
+    examples, dropped = build_examples(single["pair_id"], view, view, candidates)
+    record = {
+        "pair_id": single["pair_id"],
+        "dissertation": doc_id,
+        "autoreferat": None,
+        "chapters": len(dissertation.chapters),
+        "summaries": None,
+        "is_chapters_match": None,
         "examples": len(examples),
     }
     return examples, record, dropped
@@ -700,21 +845,24 @@ def write_examples_part(parts: Path, examples: list[dict[str, Any]]) -> None:
 
 
 def run_align(root: Path) -> None:
-    """Platinum step 1: align every accepted pair into examples and write
-    platinum/alignments/examples.parquet and pairs.parquet, the pair list the license step
-    reads, and _mismatch.md for pairs whose chapter summaries do not match their chapters.
+    """Silver step 8: align every accepted pair and every single dissertation into examples and
+    write silver/alignments/examples.parquet and pairs.parquet, the list of aligned pairs and
+    single dissertations the license step reads, and _mismatch.md for pairs whose chapter
+    summaries do not match their chapters.
 
-    The examples of every ALIGN_CHUNK_PAIRS pairs are written to a part file as they are built and
-    the parts are streamed into examples.parquet at the end, so memory holds the texts of one
-    chunk only.
+    The examples of every ALIGN_CHUNK_PAIRS pairs or singles are written to a part file as they
+    are built and the parts are streamed into examples.parquet at the end, so memory holds the
+    texts of one chunk only.
 
     Args:
         root: Data root.
     """
     layers = Layers(root)
-    pairs = pl.read_parquet(layers.gold / "pairs.parquet").filter(pl.col("decision") == "accepted")
+    pairs = pl.read_parquet(layers.pairs / "pairs.parquet").filter(pl.col("decision") == "accepted")
+    singles = pl.read_parquet(layers.pairs / "singles.parquet")
+    units = pairs.height + singles.height
     holders = holders_of(pl.read_parquet(layers.silver / "_catalog.parquet"))
-    folder = layers.platinum / "alignments"
+    folder = layers.alignments
     folder.mkdir(parents=True, exist_ok=True)
     chunk: list[dict[str, Any]] = []
     total = 0
@@ -723,22 +871,26 @@ def run_align(root: Path) -> None:
     mismatches: list[str] = []
     with TemporaryDirectory(dir=folder) as parts_folder:
         parts = Path(parts_folder)
-        for index, pair in enumerate(pairs.iter_rows(named=True), 1):
-            pair_examples, record, pair_dropped = align_pair(layers, pair)
-            chunk += pair_examples
-            total += len(pair_examples)
-            dropped += pair_dropped
+        aligned = chain(
+            (align_pair(layers, pair) for pair in pairs.iter_rows(named=True)),
+            (align_single(layers, single) for single in singles.iter_rows(named=True)),
+        )
+        for index, (unit_examples, record, unit_dropped) in enumerate(aligned, 1):
+            chunk += unit_examples
+            total += len(unit_examples)
+            dropped += unit_dropped
+            autoreferat = record["autoreferat"]
             records.append(
                 record
                 | {
-                    "dissertation_items": holders[pair["dissertation"]],
-                    "autoreferat_items": holders[pair["autoreferat"]],
+                    "dissertation_items": holders[record["dissertation"]],
+                    "autoreferat_items": holders[autoreferat] if autoreferat else [],
                 }
             )
-            if not record["is_chapters_match"]:
+            if record["is_chapters_match"] is False:
                 folders = (
-                    layers.documents / pair["dissertation"],
-                    layers.documents / pair["autoreferat"],
+                    layers.documents / record["dissertation"],
+                    layers.documents / autoreferat,
                 )
                 report = mismatch_report(
                     {
@@ -748,11 +900,11 @@ def run_align(root: Path) -> None:
                     Dissertation.model_validate(load_json(folders[0] / "structure.json")),
                     Autoreferat.model_validate(load_json(folders[1] / "structure.json")),
                 )
-                mismatches += mismatch_section(pair["pair_id"], report)
+                mismatches += mismatch_section(record["pair_id"], report)
             if index % ALIGN_CHUNK_PAIRS == 0:
                 write_examples_part(parts, chunk)
                 chunk = []
-                logger.info("align: %d of %d pairs, %d examples", index, pairs.height, total)
+                logger.info("align: %d of %d pairs and singles, %d examples", index, units, total)
         write_examples_part(parts, chunk)
         pl.scan_parquet(sorted(parts.glob("*.parquet")), low_memory=True).sink_parquet(
             folder / "examples.parquet", row_group_size=PARQUET_ROW_GROUP_ROWS
@@ -775,4 +927,10 @@ def run_align(root: Path) -> None:
         folder / "_mismatch.md",
         "\n".join(["# Chapter and summary mismatches", "", *mismatches]) + "\n",
     )
-    logger.info("align: %d examples from %d pairs, dropped %s", total, len(records), dict(dropped))
+    logger.info(
+        "align: %d examples from %d pairs and %d single dissertations, dropped %s",
+        total,
+        pairs.height,
+        singles.height,
+        dict(dropped),
+    )

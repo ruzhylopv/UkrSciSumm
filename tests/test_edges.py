@@ -1,6 +1,6 @@
 import polars as pl
 
-from ukrscisumm.gold import (
+from ukrscisumm.edges import (
     build_candidates,
     chapters_agree,
     edge_features,
@@ -29,17 +29,17 @@ def edge_between(
 
 
 def test_select_documents_keeps_identity_checked_owned_dissertations_and_autoreferats(
-    gold_catalog: pl.DataFrame,
+    pairing_catalog: pl.DataFrame,
 ) -> None:
-    documents = select_documents(gold_catalog)
+    documents = select_documents(pairing_catalog)
     assert set(documents["role"]) == {"dissertation", "autoreferat"}
     assert documents.height == 10
 
 
 def test_blocking_finds_the_cross_item_pair_and_the_same_author_trap_only(
-    layers: Layers, gold_catalog: pl.DataFrame
+    layers: Layers, pairing_catalog: pl.DataFrame
 ) -> None:
-    documents = select_documents(gold_catalog)
+    documents = select_documents(pairing_catalog)
     candidates = build_candidates(documents)
     pairs = {
         (
@@ -60,9 +60,9 @@ def test_blocking_finds_the_cross_item_pair_and_the_same_author_trap_only(
 
 
 def test_incompatible_initials_give_no_edge_between_the_two_bosniuks(
-    gold_catalog: pl.DataFrame,
+    pairing_catalog: pl.DataFrame,
 ) -> None:
-    documents = select_documents(gold_catalog)
+    documents = select_documents(pairing_catalog)
     candidates = build_candidates(documents)
     oksana = doc_ids_of(documents, "onua-2", "dissertation")
     yuliia = doc_ids_of(documents, "onua-1", "autoreferat")
@@ -72,9 +72,9 @@ def test_incompatible_initials_give_no_edge_between_the_two_bosniuks(
 
 
 def test_features_separate_the_true_pair_from_the_trap(
-    layers: Layers, gold_catalog: pl.DataFrame
+    layers: Layers, pairing_catalog: pl.DataFrame
 ) -> None:
-    documents = select_documents(gold_catalog)
+    documents = select_documents(pairing_catalog)
     edges = score_edges(edge_features(layers, documents, build_candidates(documents)))
     pair = edge_between(edges, documents, "ekhnuir-1", "ekhnuir-2")
     trap = edge_between(edges, documents, "ekhnuir-3", "ekhnuir-4")
@@ -86,9 +86,9 @@ def test_features_separate_the_true_pair_from_the_trap(
 
 
 def test_council_and_defense_date_give_no_positive_evidence(
-    layers: Layers, gold_catalog: pl.DataFrame
+    layers: Layers, pairing_catalog: pl.DataFrame
 ) -> None:
-    documents = select_documents(gold_catalog)
+    documents = select_documents(pairing_catalog)
     edges = edge_features(layers, documents, build_candidates(documents))
     assert {"is_council_equal", "defense_year_gap"} <= set(edges.columns)
     assert not {"is_council_equal", "defense_year_gap"} & set(load_settings().pairing.weights)

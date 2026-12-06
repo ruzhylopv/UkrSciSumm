@@ -1,6 +1,7 @@
 import logging
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
@@ -9,8 +10,8 @@ from typing import Any
 
 import polars as pl
 
-from ukrscisumm.fetch import is_pdf, safe_name
-from ukrscisumm.glyphs import fix_glyphs, fix_latin_i, is_broken
+from ukrscisumm.fetch import is_pdf, safe_name, stored_name
+from ukrscisumm.glyphs import fix_encoding, fix_latin_i
 from ukrscisumm.models import DocumentRecord, FileRole, Receipt, RoleSignals
 from ukrscisumm.pdf import page_count, pdftotext
 from ukrscisumm.pipeline import (
@@ -48,7 +49,7 @@ TEXT_PATTERNS = [
     (
         "autoreferat",
         re.compile(
-            r"\bавтореферат\b\W+дисертаці|^\W*\d*\W*загальна\W+характеристика\W+роботи", re.I
+            r"\b(авто)?реферат\b\W+дисертаці|^\W*\d*\W*загальна\W+характеристика\W+роботи", re.I
         ),
     ),
     ("dissertation", re.compile(r"кваліфікаційна\W+наукова\W+праця|\bдисертація\b", re.I)),
@@ -61,7 +62,9 @@ NAME_PATTERNS = [
     ),
     (
         "autoreferat",
-        re.compile(r"^aref|^ref[_\-. ]|^ar-|_a[kd]d(?![a-z])|автореф|autoref|avtoref", re.I),
+        re.compile(
+            r"^aref|^ref[_\-. ]|^ar-|_a[kd]d(?![a-z])|реферат|автореф|autoref|avtoref", re.I
+        ),
     ),
     (
         "dissertation",
@@ -163,7 +166,7 @@ def title_page(path: Path) -> str | None:
     """
     settings = load_settings().roles
     for page in pdftotext(path, is_layout=False, first_page=1, last_page=settings.title_pages):
-        text = unspace(squash(fix_latin_i(fix_glyphs(page) if is_broken(page) else page)))
+        text = unspace(squash(fix_latin_i(fix_encoding(page))))
         if len(text) >= settings.min_title_chars:
             return text
     return None
@@ -267,20 +270,25 @@ def read_bronze_item(layers: Layers, item: str) -> BronzeItem | None:
     )
 
 
-def read_bronze_items(layers: Layers) -> list[BronzeItem]:
+def read_bronze_items(layers: Layers, item_ids: Iterable[str] | None = None) -> list[BronzeItem]:
     """Read every fetched bronze item, in threads since the reads wait on storage, and attach the
     prefilter role_guess joined on API root and item uuid.
 
     Args:
         layers: Data layers.
+        item_ids: Bronze item ids to read, such as those of one batch; every folder when None.
 
     Returns:
         Items sorted by id; folders starting with «_» and unfinished fetches are left out.
     """
     names = sorted(
-        path.name
-        for path in layers.bronze.iterdir()
-        if path.is_dir() and not path.name.startswith("_")
+        item_ids
+        if item_ids is not None
+        else (
+            path.name
+            for path in layers.bronze.iterdir()
+            if path.is_dir() and not path.name.startswith("_")
+        )
     )
     with ThreadPoolExecutor(READ_THREADS) as executor:
         items = [item for item in executor.map(partial(read_bronze_item, layers), names) if item]
@@ -492,7 +500,7 @@ def classify_document(layers: Layers, documents: dict[str, list[Holder]], doc_id
     """
     holders = documents[doc_id]
     first = holders[0]
-    signals = read_signals(layers.bronze / first.item / first.file, first.description)
+    signals = read_signals(layers.bronze / first.item / stored_name(first.file), first.description)
     owner, owned_by = resolve_owner(holders, signals.title)
     record = build_record(holders, owner, owned_by, signals.pages, signals.title, signals.error)
     save_json(layers.documents / doc_id / "document.json", record)
@@ -620,20 +628,23 @@ def log_item_roles(items: list[BronzeItem], records: dict[str, DocumentRecord]) 
     )
 
 
-def run_classify(root: Path, should_refresh: bool = False) -> None:
+def run_classify(
+    root: Path, should_refresh: bool = False, item_ids: Iterable[str] | None = None
+) -> None:
     """Silver step 1: group every bronze PDF into documents by SHA-256, choose each document's
     owner, classify it and write silver/documents/{doc_id}/document.json. Documents already
-    classified are skipped unless
-    should_refresh is set; silver/ and quarantine/ are not wiped.
+    classified are skipped unless should_refresh is set; silver/ and quarantine/ are not wiped.
 
     Args:
         root: Data root.
         should_refresh: Whether to classify documents that already have a document.json.
+        item_ids: Bronze item ids to classify, such as those of one batch; every item when None.
+            Every holder of a shared PDF must be among them, or its owner is chosen wrongly.
     """
     layers = Layers(root)
     if not layers.bronze.is_dir():
         raise FileNotFoundError(f"no bronze layer at {layers.bronze}")
-    items = read_bronze_items(layers)
+    items = read_bronze_items(layers, item_ids)
     documents = group_documents(layers, items)
     drop_stale_records(layers, documents)
     outcomes = run_step(

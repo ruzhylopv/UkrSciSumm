@@ -10,6 +10,8 @@ CONFIG_PATH = Path(
     config("UKRSCISUMM_CONFIG", default=str(REPOSITORY_ROOT / "config" / "pipeline.toml"))
 )
 DATA_ROOT = Path(config("UKRSCISUMM_DATA_ROOT", default=str(REPOSITORY_ROOT / ".data")))
+REMOTE = config("UKRSCISUMM_REMOTE", default="drive:v2")
+REMOTE_ITEMS = config("UKRSCISUMM_REMOTE_ITEMS", default="drive:v1/bronze")
 
 
 class FetchSettings(BaseModel):
@@ -58,6 +60,25 @@ class StepSettings(BaseModel):
     """
 
     workers: int
+
+
+class BatchSettings(BaseModel):
+    """Options of the batches the per-document silver steps run in.
+
+    Attributes:
+        max_gigabytes: Largest total size of the PDFs of one batch, in 10^9 bytes; a group of
+            items sharing a PDF larger than this forms a batch of its own.
+        transfers: Files rclone transfers in parallel.
+        checkers: Files rclone checks in parallel.
+        drive_pacer_min_sleep: Shortest pause between Google Drive API calls, such as «10ms».
+        drive_pacer_burst: Google Drive API calls allowed without a pause.
+    """
+
+    max_gigabytes: float
+    transfers: int
+    checkers: int
+    drive_pacer_min_sleep: str
+    drive_pacer_burst: int
 
 
 class RolesSettings(BaseModel):
@@ -126,7 +147,7 @@ class StructureSettings(BaseModel):
 
 
 class CheckSettings(BaseModel):
-    """Thresholds of step 5, the per-role checks before gold.
+    """Thresholds of step 5, the per-role checks before pairing.
 
     Attributes:
         min_chapters: Fewest chapters a dissertation must have.
@@ -139,7 +160,7 @@ class CheckSettings(BaseModel):
 
 
 class PairingSettings(BaseModel):
-    """Options of gold, which pairs autoreferats with dissertations.
+    """Options of the pair step, which pairs autoreferats with dissertations.
 
     Attributes:
         year_window: Blocking admits a pair whose defense years differ by at most this much; a
@@ -169,14 +190,18 @@ class PairingSettings(BaseModel):
     validation_share: float
 
 
-class PlatinumSettings(BaseModel):
-    """Options of platinum, which aligns the paired documents.
+class AlignSettings(BaseModel):
+    """Options of the align step, which aligns the paired documents.
 
     Attributes:
         min_alignment_similarity: Lexical similarity below which an aligned example is flagged.
+        min_compression_ratio: Source words over target words at or below which an aligned
+            example is flagged, since a summary should be shorter than its source and a copy is
+            not a summary.
     """
 
     min_alignment_similarity: float
+    min_compression_ratio: float
 
 
 class PipelineSettings(BaseModel):
@@ -186,25 +211,27 @@ class PipelineSettings(BaseModel):
         fetch: Options of the DSpace fetcher.
         probe: Options of the repository probe.
         pipeline: Options shared by the silver steps.
+        batches: Options of the batches.
         roles: Thresholds of the classify step.
         texts: Thresholds of step 2.
         meta: Options of step 3.
         structure: Thresholds of step 4.
         check: Thresholds of step 5.
-        pairing: Options of gold.
-        platinum: Options of platinum.
+        pairing: Options of the pair step.
+        align: Options of the align step.
     """
 
     fetch: FetchSettings
     probe: ProbeSettings
     pipeline: StepSettings
+    batches: BatchSettings
     roles: RolesSettings
     texts: TextsSettings
     meta: MetaSettings
     structure: StructureSettings
     check: CheckSettings
     pairing: PairingSettings
-    platinum: PlatinumSettings
+    align: AlignSettings
 
 
 @cache

@@ -71,31 +71,40 @@ def assign_split(author_key: str, settings: PairingSettings, frozen: TestAuthors
 
 def build_splits(
     pairs: pl.DataFrame,
+    singles: pl.DataFrame,
     documents: pl.DataFrame,
     frozen: TestAuthors | None = None,
 ) -> pl.DataFrame:
-    """Assign every accepted pair to a split by its author, so a candidate and a doctoral work of
-    one author, which share text, never fall on both sides.
+    """Assign every accepted pair and every single dissertation to a split by its author, so a
+    candidate and a doctoral work of one author, which share text, never fall on both sides.
 
     Args:
         pairs: Pairs from build_pairs.
+        singles: Single dissertations from single_dissertations, columns pair_id and dissertation.
         documents: Documents from select_documents, which know the author key.
         frozen: The frozen test authors, read from the config when omitted.
 
     Returns:
-        Columns pair_id, author_key and split, one row per accepted pair.
+        Columns pair_id, author_key and split, one row per accepted pair and single dissertation.
     """
     settings = load_settings().pairing
     frozen = frozen or load_test_authors()
     keys = dict(documents.select("doc_id", "author_key").iter_rows())
-    accepted = pairs.filter(pl.col("decision") == "accepted")
+    units = pl.concat(
+        [
+            pairs.filter(pl.col("decision") == "accepted").select(
+                "pair_id", "dissertation", "autoreferat"
+            ),
+            singles.select("pair_id", "dissertation", autoreferat=pl.lit(None, dtype=pl.String)),
+        ]
+    )
     authors = [
-        keys[pair["dissertation"]] or keys[pair["autoreferat"]] or pair["pair_id"]
-        for pair in accepted.iter_rows(named=True)
+        keys[unit["dissertation"]] or keys.get(unit["autoreferat"]) or unit["pair_id"]
+        for unit in units.iter_rows(named=True)
     ]
     return pl.DataFrame(
         {
-            "pair_id": accepted["pair_id"],
+            "pair_id": units["pair_id"],
             "author_key": authors,
             "split": [assign_split(author, settings, frozen) for author in authors],
         },
@@ -104,13 +113,14 @@ def build_splits(
 
 
 def write_splits(layers: Layers, splits: pl.DataFrame) -> None:
-    """Write gold/splits.parquet and log the realized proportions, which are noisy at small size.
+    """Write silver/pairs/splits.parquet and log the realized proportions, which are noisy at
+    small size.
 
     Args:
         layers: Data layers.
         splits: Splits from build_splits.
     """
-    layers.gold.mkdir(parents=True, exist_ok=True)
-    splits.write_parquet(layers.gold / "splits.parquet")
+    layers.pairs.mkdir(parents=True, exist_ok=True)
+    splits.write_parquet(layers.pairs / "splits.parquet")
     counts = dict(splits.group_by("split").len().iter_rows())
-    logger.info("splits: %d pairs, %s", splits.height, counts)
+    logger.info("splits: %d pairs and single dissertations, %s", splits.height, counts)

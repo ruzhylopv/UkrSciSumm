@@ -335,7 +335,7 @@ API_BASE = "https://repository.example.ua/server/api"
 
 def write_bronze_item(layers: Layers, owner: str, case: dict[str, Any]) -> None:
     """Write the item.json, collection.json and receipt.json of a synthetic owner item and the
-    stone collection list its collection path comes from."""
+    harvested collection list its collection path comes from."""
     surname, given = case["author"].split(" ", 1)
     metadata = {
         "dc.title": [{"value": f"{case['title']} : дис. … канд. юрид. наук."}],
@@ -362,7 +362,7 @@ def write_bronze_item(layers: Layers, owner: str, case: dict[str, Any]) -> None:
             "path": "Дисертації > Спеціалізована вчена рада Д 41.086.01",
         }
     }
-    save_json(layers.stone / "repository.example.ua" / "collections.json", collections)
+    save_json(layers.metadata / "repository.example.ua" / "collections.json", collections)
 
 
 @pytest.fixture
@@ -402,7 +402,7 @@ def silver_corpus(layers: Layers) -> dict[str, DocumentRecord]:
 
 
 @pytest.fixture
-def gold_catalog(layers: Layers, silver_corpus: dict[str, DocumentRecord]) -> pl.DataFrame:
+def pairing_catalog(layers: Layers, silver_corpus: dict[str, DocumentRecord]) -> pl.DataFrame:
     """The silver catalog of the synthetic corpus after the meta, structure and check steps, one
     row per document, with the owner's files empty."""
     rows = []

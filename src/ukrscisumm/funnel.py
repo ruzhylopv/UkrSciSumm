@@ -14,38 +14,38 @@ ROLES = ("dissertation", "autoreferat", "review", "other")
 STATUSES = ("ok", "quarantined", "incomplete")
 
 
-def stone_counts(layers: Layers) -> pl.DataFrame:
-    """Count the stone items and prefilter candidates per repository from the prefilter catalog.
+def harvest_counts(layers: Layers) -> pl.DataFrame:
+    """Count the harvested items and prefilter candidates per repository from the prefilter catalog.
 
     Args:
         layers: Data layers.
 
     Returns:
-        Columns repository, stone_items and candidates, empty without a prefilter catalog.
+        Columns repository, harvested_items and candidates, empty without a prefilter catalog.
     """
     path = layers.prefilter / "catalog.parquet"
-    schema = {"repository": pl.String, "stone_items": pl.UInt32, "candidates": pl.UInt32}
+    schema = {"repository": pl.String, "harvested_items": pl.UInt32, "candidates": pl.UInt32}
     if not path.exists():
         return pl.DataFrame(schema=schema)
     return (
         pl.scan_parquet(path)
         .group_by("repository")
         .agg(
-            stone_items=pl.len(),
+            harvested_items=pl.len(),
             candidates=pl.col("is_candidate").sum().cast(pl.UInt32),
         )
         .collect()
     )
 
 
-def repository_funnel(catalog: pl.DataFrame, stone: pl.DataFrame) -> pl.DataFrame:
-    """Count items, files and documents per repository: stone items, prefilter candidates, bronze
-    items (fetched, without files), files by kind, documents by role, and the dissertations and
-    autoreferats by status. A shared PDF counts once, in the repository of its owner.
+def repository_funnel(catalog: pl.DataFrame, harvested: pl.DataFrame) -> pl.DataFrame:
+    """Count items, files and documents per repository: harvested items, prefilter candidates,
+    bronze items (fetched, without files), files by kind, documents by role, and the dissertations
+    and autoreferats by status. A shared PDF counts once, in the repository of its owner.
 
     Args:
         catalog: The silver catalog, one row per bronze file.
-        stone: Stone and candidate counts per repository.
+        harvested: Harvested item and candidate counts per repository.
 
     Returns:
         One row per repository with bronze items.
@@ -65,11 +65,11 @@ def repository_funnel(catalog: pl.DataFrame, stone: pl.DataFrame) -> pl.DataFram
     )
     return (
         items.join(roles, on="repository", how="left")
-        .join(stone, on="repository", how="left")
+        .join(harvested, on="repository", how="left")
         .fill_null(0)
         .select(
             "repository",
-            "stone_items",
+            "harvested_items",
             "candidates",
             "bronze_items",
             "items_without_files",
@@ -84,28 +84,28 @@ def repository_funnel(catalog: pl.DataFrame, stone: pl.DataFrame) -> pl.DataFram
     )
 
 
-def gold_funnel(layers: Layers, catalog: pl.DataFrame) -> dict[str, Any]:
-    """Count the gold and platinum outcomes from the files gold and platinum wrote: edges, pairs
-    by decision, unmatched documents by reason, and examples by task and split, each also per
-    repository of the dissertation or document.
+def pairs_funnel(layers: Layers, catalog: pl.DataFrame) -> dict[str, Any]:
+    """Count the outcomes of the pair, align and license steps from the files they wrote: edges,
+    pairs by decision, unmatched documents by reason, and examples by task and split, each also
+    per repository of the dissertation or document.
 
     Args:
         layers: Data layers.
         catalog: The silver catalog, which maps documents to repositories.
 
     Returns:
-        Empty without gold outputs; else counts of edges, pairs, unmatched reasons and examples,
+        Empty without pairs; else counts of edges, pairs, unmatched reasons and examples,
         and one row per repository.
     """
-    if not (layers.gold / "pairs.parquet").exists():
+    if not (layers.pairs / "pairs.parquet").exists():
         return {}
     repositories = (
         catalog.filter(pl.col("doc_id").is_not_null() & pl.col("is_owner"))
         .unique("doc_id")
         .select("doc_id", "repository")
     )
-    pairs = pl.read_parquet(layers.gold / "pairs.parquet")
-    unmatched = pl.read_parquet(layers.gold / "unmatched.parquet")
+    pairs = pl.read_parquet(layers.pairs / "pairs.parquet")
+    unmatched = pl.read_parquet(layers.pairs / "unmatched.parquet")
     pair_rows = (
         pairs.join(repositories, left_on="dissertation", right_on="doc_id", how="left")
         .group_by("repository")
@@ -119,7 +119,7 @@ def gold_funnel(layers: Layers, catalog: pl.DataFrame) -> dict[str, Any]:
         .group_by("repository")
         .agg(unmatched=pl.len())
     )
-    examples_path = layers.platinum / "alignments" / "examples.parquet"
+    examples_path = layers.alignments / "examples.parquet"
     examples = (
         pl.read_parquet(examples_path, columns=["pair_id", "task"])
         if examples_path.exists()
@@ -127,13 +127,13 @@ def gold_funnel(layers: Layers, catalog: pl.DataFrame) -> dict[str, Any]:
     )
     per_repository = pair_rows.join(unmatched_rows, on="repository", how="full", coalesce=True)
     counts: dict[str, Any] = {
-        "edges": pl.scan_parquet(layers.gold / "edges.parquet").select(pl.len()).collect().item(),
+        "edges": pl.scan_parquet(layers.pairs / "edges.parquet").select(pl.len()).collect().item(),
         "pairs": dict(pairs.group_by("decision").len().iter_rows()),
         "unmatched": dict(
             unmatched.group_by("reason").len().sort("len", descending=True).iter_rows()
         ),
     }
-    licenses_path = layers.platinum / "licenses.parquet"
+    licenses_path = layers.silver / "licenses.parquet"
     if licenses_path.exists():
         licenses = pl.read_parquet(licenses_path).join(repositories, on="doc_id", how="left")
         counts["licenses"] = [
@@ -180,7 +180,7 @@ def build_funnel(root: Path) -> dict[str, Any]:
     """
     layers = Layers(root)
     catalog = pl.read_parquet(layers.silver / "_catalog.parquet")
-    per_repository = repository_funnel(catalog, stone_counts(layers))
+    per_repository = repository_funnel(catalog, harvest_counts(layers))
     owned = catalog.filter(pl.col("doc_id").is_not_null() & pl.col("is_owner")).unique("doc_id")
     quarantined = (
         owned.filter(pl.col("status") == "quarantined")
@@ -190,7 +190,7 @@ def build_funnel(root: Path) -> dict[str, Any]:
     )
     formats = catalog.filter(pl.col("format") != "none").group_by("format").len()
     return {
-        "gold": gold_funnel(layers, catalog),
+        "pairs": pairs_funnel(layers, catalog),
         "totals": per_repository.drop("repository").sum().row(0, named=True),
         "repositories": per_repository.to_dicts(),
         "formats": dict(formats.sort("len", descending=True).iter_rows()),
@@ -217,8 +217,8 @@ def funnel_markdown(report: dict[str, Any]) -> str:
         "",
         report["at"],
         "",
-        "Stone items and candidates count the whole repository, bronze items only what the data "
-        "root holds.",
+        "Harvested items and candidates count the whole repository, bronze items only what the "
+        "data root holds.",
         "",
         *markdown_table(header, [[row[column] for column in header] for row in rows]),
         "",
@@ -233,19 +233,20 @@ def funnel_markdown(report: dict[str, Any]) -> str:
             [[q["step"], q["reason"], q["documents"]] for q in report["quarantined"]],
         ),
     ]
-    gold = report["gold"]
-    if gold:
+    pairs = report["pairs"]
+    if pairs:
         lines += [
             "",
-            "## Gold and platinum",
+            "## Pairs and examples",
             "",
-            f"{gold['edges']} edges, pairs {gold['pairs']}, examples {gold.get('examples', {})}.",
+            f"{pairs['edges']} edges, pairs {pairs['pairs']}, "
+            f"examples {pairs.get('examples', {})}.",
             "",
             *markdown_table(
-                ["reason", "unmatched documents"], [[k, v] for k, v in gold["unmatched"].items()]
+                ["reason", "unmatched documents"], [[k, v] for k, v in pairs["unmatched"].items()]
             ),
         ]
-        if gold.get("licenses"):
+        if pairs.get("licenses"):
             lines += [
                 "",
                 "## Licenses of aligned documents",
@@ -254,11 +255,11 @@ def funnel_markdown(report: dict[str, Any]) -> str:
                     ["repository", "license", "source", "documents"],
                     [
                         [r["repository"], r["license_id"], r["license_source"], r["documents"]]
-                        for r in gold["licenses"]
+                        for r in pairs["licenses"]
                     ],
                 ),
             ]
-        rows = gold["repositories"]
+        rows = pairs["repositories"]
         if rows:
             header = list(rows[0])
             lines += [

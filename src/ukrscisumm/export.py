@@ -9,10 +9,10 @@ from typing import Any
 
 import polars as pl
 
-from ukrscisumm.gold import select_documents
+from ukrscisumm.align import PARQUET_ROW_GROUP_ROWS
+from ukrscisumm.edges import select_documents
 from ukrscisumm.licenses import FLAGS
 from ukrscisumm.pipeline import Layers, load_diagnostics
-from ukrscisumm.platinum import PARQUET_ROW_GROUP_ROWS
 from ukrscisumm.settings import CONFIG_PATH, REPOSITORY_ROOT
 from ukrscisumm.storage import save_json
 
@@ -100,13 +100,14 @@ def file_digest(path: Path) -> str | None:
 def attach_metadata(
     examples: pl.DataFrame, pairs: pl.DataFrame, documents: pl.DataFrame
 ) -> pl.DataFrame:
-    """Add the split and the degree, specialty, field and defense year of the pair to every
-    example, taking the metadata of the dissertation and the defense year of the autoreferat,
-    which states it.
+    """Add the degree, specialty, field and defense year of the pair to every example, taking the
+    metadata of the dissertation and the defense year of the autoreferat, which states it; a
+    single dissertation takes its own defense year.
 
     Args:
         examples: Aligned examples.
-        pairs: Pairs from gold with their dissertation and autoreferat ids.
+        pairs: Aligned pairs and single dissertations with their dissertation and autoreferat
+            ids, the autoreferat null for a single.
         documents: Documents from select_documents.
 
     Returns:
@@ -134,12 +135,14 @@ def attach_licenses(
 ) -> pl.DataFrame:
     """Add the license of both documents of a pair to every example: both license ids and, for
     each use, the logical AND of the two sides, since an example holds text from both documents.
-    `unknown` allows nothing.
+    `unknown` allows nothing. An example of a single dissertation holds text of the dissertation
+    only, so its license alone decides.
 
     Args:
         examples: Aligned examples.
-        pairs: Pairs with their dissertation and autoreferat ids.
-        licenses: platinum/licenses.parquet.
+        pairs: Aligned pairs and single dissertations with their dissertation and autoreferat
+            ids, the autoreferat null for a single.
+        licenses: silver/licenses.parquet.
 
     Returns:
         example_id, dissertation_license_id, autoreferat_license_id and the five booleans.
@@ -165,7 +168,7 @@ def attach_licenses(
         *(
             (
                 pl.col(f"dissertation_{flag}").fill_null(False)
-                & pl.col(f"autoreferat_{flag}").fill_null(False)
+                & pl.col(f"autoreferat_{flag}").fill_null(pl.col("autoreferat").is_null())
             ).alias(flag)
             for flag in FLAGS
         ),
@@ -177,7 +180,7 @@ def text_analytics(path: Path) -> pl.DataFrame:
     the text columns, so the texts leave memory once it returns.
 
     Args:
-        path: platinum/alignments/examples.parquet.
+        path: silver/alignments/examples.parquet.
 
     Returns:
         example_id with source and target words and characters, extractive coverage and density.
@@ -207,13 +210,13 @@ def text_analytics(path: Path) -> pl.DataFrame:
 def pair_analytics(
     pairs: pl.DataFrame, examples: pl.DataFrame, alignments: pl.DataFrame
 ) -> pl.DataFrame:
-    """Summarize every aligned pair without text: the gold decision, the chapters and the
-    examples per task.
+    """Summarize every aligned pair and single dissertation without text: the pairing decision,
+    the chapters and the examples per task; a single has no pairing decision.
 
     Args:
-        pairs: Gold pairs with scores.
+        pairs: Pairs with scores.
         examples: Benchmark examples with split and metadata.
-        alignments: Aligned pair list of platinum.
+        alignments: Aligned pair list of the align step.
 
     Returns:
         One row per pair.
@@ -231,7 +234,9 @@ def pair_analytics(
     )
     return (
         alignments.select("pair_id", "chapters", "summaries", "is_chapters_match", "examples")
-        .join(pairs.select("pair_id", "slug", "score", "margin", "source"), on="pair_id")
+        .join(
+            pairs.select("pair_id", "slug", "score", "margin", "source"), on="pair_id", how="left"
+        )
         .join(metadata, on="pair_id")
         .join(per_task.fill_null(0), on="pair_id")
         .sort("pair_id")
@@ -239,30 +244,30 @@ def pair_analytics(
 
 
 def run_export(root: Path) -> None:
-    """Platinum step 2: write platinum/benchmark/examples.parquet with the source and target
-    texts, platinum/analytics/examples.parquet and pairs.parquet with the same keys and metrics
-    but no text, which are the only platinum files allowed in Git, and a manifest of the export.
+    """Gold step 2: write gold/benchmark/examples.parquet with the source and target texts,
+    gold/analytics/examples.parquet and pairs.parquet with the same keys and metrics but no
+    text, which are the only gold files allowed in Git, and a manifest of the export.
 
     Args:
         root: Data root.
     """
     layers = Layers(root)
     documents = select_documents(pl.read_parquet(layers.silver / "_catalog.parquet"))
-    alignments = pl.read_parquet(layers.platinum / "alignments" / "pairs.parquet")
-    pairs = pl.read_parquet(layers.gold / "pairs.parquet")
-    splits = pl.read_parquet(layers.gold / "splits.parquet").select("pair_id", "split")
-    examples_path = layers.platinum / "alignments" / "examples.parquet"
+    alignments = pl.read_parquet(layers.alignments / "pairs.parquet")
+    pairs = pl.read_parquet(layers.pairs / "pairs.parquet")
+    splits = pl.read_parquet(layers.pairs / "splits.parquet").select("pair_id", "split")
+    examples_path = layers.alignments / "examples.parquet"
     examples = pl.scan_parquet(examples_path).drop(*TEXT_COLUMNS).collect()
-    licenses = pl.read_parquet(layers.platinum / "licenses.parquet")
+    licenses = pl.read_parquet(layers.silver / "licenses.parquet")
     analytics = (
-        attach_metadata(examples, pairs, documents)
-        .join(attach_licenses(examples, pairs, licenses), on="example_id")
+        attach_metadata(examples, alignments, documents)
+        .join(attach_licenses(examples, alignments, licenses), on="example_id")
         .join(splits, on="pair_id")
         .join(text_analytics(examples_path), on="example_id", maintain_order="left")
     )
-    (layers.platinum / "benchmark").mkdir(parents=True, exist_ok=True)
-    (layers.platinum / "analytics").mkdir(parents=True, exist_ok=True)
-    analytics.write_parquet(layers.platinum / "analytics" / "examples.parquet")
+    (layers.gold / "benchmark").mkdir(parents=True, exist_ok=True)
+    (layers.gold / "analytics").mkdir(parents=True, exist_ok=True)
+    analytics.write_parquet(layers.gold / "analytics" / "examples.parquet")
     aligned_columns = pl.scan_parquet(examples_path).collect_schema().names()
     added_columns = [name for name in analytics.columns if name not in aligned_columns]
     (
@@ -274,17 +279,18 @@ def run_export(root: Path) -> None:
         )
         .select(*aligned_columns, *added_columns)
         .sink_parquet(
-            layers.platinum / "benchmark" / "examples.parquet",
+            layers.gold / "benchmark" / "examples.parquet",
             row_group_size=PARQUET_ROW_GROUP_ROWS,
         )
     )
     pair_analytics(pairs, analytics, alignments).write_parquet(
-        layers.platinum / "analytics" / "pairs.parquet"
+        layers.gold / "analytics" / "pairs.parquet"
     )
     poppler = sorted(
         {
             str(load_diagnostics(layers, doc_id).get("text", {}).get("pdftotext") or "unknown")
-            for doc_id in set(alignments["dissertation"]) | set(alignments["autoreferat"])
+            for doc_id in set(alignments["dissertation"])
+            | set(alignments["autoreferat"].drop_nulls())
         }
     )
     if len(poppler) > 1:
@@ -299,10 +305,11 @@ def run_export(root: Path) -> None:
         "code_revision": git_revision(),
         "config_hash": file_digest(CONFIG_PATH),
         "catalog_revision": file_digest(layers.silver / "_catalog.parquet"),
-        "pairs_revision": file_digest(layers.gold / "pairs.parquet"),
+        "pairs_revision": file_digest(layers.pairs / "pairs.parquet"),
         "poppler_versions": poppler,
         "examples": analytics.height,
-        "pairs": alignments.height,
+        "pairs": alignments["autoreferat"].is_not_null().sum(),
+        "single_dissertations": alignments["autoreferat"].is_null().sum(),
         "counts": [
             {
                 "split": split,
@@ -314,5 +321,9 @@ def run_export(root: Path) -> None:
             for split, task, dissertation_license, autoreferat_license, count in counts.iter_rows()
         ],
     }
-    save_json(layers.platinum / "benchmark" / "manifest.json", manifest)
-    logger.info("export: %d examples from %d pairs", analytics.height, alignments.height)
+    save_json(layers.gold / "benchmark" / "manifest.json", manifest)
+    logger.info(
+        "export: %d examples from %d pairs and single dissertations",
+        analytics.height,
+        alignments.height,
+    )

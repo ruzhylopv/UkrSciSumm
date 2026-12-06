@@ -1,6 +1,6 @@
 import polars as pl
 
-from ukrscisumm.gold import build_candidates, edge_features, score_edges, select_documents
+from ukrscisumm.edges import build_candidates, edge_features, score_edges, select_documents
 from ukrscisumm.matching import (
     Override,
     PairOverrides,
@@ -77,9 +77,9 @@ def test_pair_id_depends_on_content_only() -> None:
 
 
 def test_corpus_pairs_the_split_pair_and_the_shared_pdf_cases_and_leaves_the_trap_unmatched(
-    layers: Layers, gold_catalog: pl.DataFrame
+    layers: Layers, pairing_catalog: pl.DataFrame
 ) -> None:
-    documents = select_documents(gold_catalog)
+    documents = select_documents(pairing_catalog)
     edges = score_edges(edge_features(layers, documents, build_candidates(documents)))
     pairs, variants = build_pairs(layers, documents, edges, PairOverrides())
     owners = dict(documents.select("doc_id", "owner").iter_rows())
@@ -95,23 +95,23 @@ def test_corpus_pairs_the_split_pair_and_the_shared_pdf_cases_and_leaves_the_tra
     assert accepted["slug"].n_unique() == 3
     assert accepted["slug"].str.starts_with("2018_").all()
 
-    unmatched = explain_unmatched(layers, documents, edges, pairs, variants, gold_catalog)
+    unmatched = explain_unmatched(layers, documents, edges, pairs, variants, pairing_catalog)
     by_owner = {owners[row["doc_id"]]: row["reason"] for row in unmatched.iter_rows(named=True)}
     assert by_owner["ekhnuir-3"] == by_owner["ekhnuir-4"] == "vetoed"
     assert by_owner["onua-4"] == by_owner["onua-5"] == "no_candidate"
 
 
 def test_a_missing_dissertation_item_with_a_doc_file_explains_the_unmatched_autoreferat(
-    layers: Layers, gold_catalog: pl.DataFrame
+    layers: Layers, pairing_catalog: pl.DataFrame
 ) -> None:
-    documents = select_documents(gold_catalog)
+    documents = select_documents(pairing_catalog)
     edges = score_edges(edge_features(layers, documents, build_candidates(documents)))
     pairs, variants = build_pairs(layers, documents, edges, PairOverrides())
-    extra = gold_catalog.head(1).with_columns(
+    extra = pairing_catalog.head(1).with_columns(
         item=pl.lit("onua-4"), format=pl.lit("doc"), doc_id=pl.lit(None, dtype=pl.String)
     )
     unmatched = explain_unmatched(
-        layers, documents, edges, pairs, variants, pl.concat([gold_catalog, extra])
+        layers, documents, edges, pairs, variants, pl.concat([pairing_catalog, extra])
     )
     reasons = {
         row["owner"]: row["reason"]

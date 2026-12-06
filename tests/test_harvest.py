@@ -6,11 +6,11 @@ from typing import Any
 import pytest
 import requests
 
-from ukrscisumm import stone
+from ukrscisumm import harvest
 from ukrscisumm.fetch import PoliteSession
+from ukrscisumm.harvest import harvest_repository, repository_folder
 from ukrscisumm.pipeline import Layers
 from ukrscisumm.settings import load_settings
-from ukrscisumm.stone import harvest_repository, repository_folder
 
 API = "https://ir.example.org/server/api"
 PAGE_SIZE = 2
@@ -108,12 +108,12 @@ def repository_bodies() -> dict[tuple[str, int | None], Any]:
 def session(monkeypatch: pytest.MonkeyPatch) -> PagedSession:
     """Serve repository_bodies to every session the harvest opens."""
     paged = PagedSession(repository_bodies())
-    monkeypatch.setattr(stone, "PoliteSession", lambda settings: paged)
+    monkeypatch.setattr(harvest, "PoliteSession", lambda settings: paged)
     return paged
 
 
 def read_items(folder: Path) -> list[dict[str, Any]]:
-    """Read the harvested items of a stone folder."""
+    """Read the harvested items of a metadata folder."""
     with gzip.open(folder / "items.jsonl.gz", "rt", encoding="utf-8") as file:
         return [json.loads(line) for line in file]
 
@@ -124,7 +124,7 @@ def test_harvest_repository_writes_items_collections_and_receipt(
     layers = Layers(tmp_path)
     receipt = harvest_repository(API, layers, session.settings)
     folder = repository_folder(layers, API)
-    assert folder == tmp_path / "stone" / "ir.example.org"
+    assert folder == tmp_path / "bronze" / "_metadata" / "ir.example.org"
     items = read_items(folder)
     assert [item["uuid"] for item in items] == ["a", "b", "c", "e"]
     assert items[0]["metadata"] == {"dc.title": ["Title a"]}

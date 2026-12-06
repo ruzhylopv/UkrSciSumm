@@ -1,5 +1,6 @@
 import json
 import re
+from collections.abc import Collection
 from functools import cache, partial
 from pathlib import Path
 from typing import Any
@@ -182,11 +183,11 @@ def from_repository(
     year = CITATION_YEAR.search(citation)
     put("year_citation", int(year.group(1)) if year else None, "dc.identifier.citation")
 
-    put("collection_path", squash(collection_path) or None, "stone collections.json path")
+    put("collection_path", squash(collection_path) or None, "harvested collections.json path")
     put(
         "council",
         parse_council(squash(collection_path)) or parse_council(squash(collection_name)),
-        "stone collections.json path",
+        "harvested collections.json path",
     )
     council_field = re.search(r"\(([^)]+)\)", squash(collection_name))
     put(
@@ -198,34 +199,36 @@ def from_repository(
 
 
 @cache
-def stone_collections(path: Path) -> dict[str, Any]:
-    """Read the collections.json of a stone repository once per process.
+def harvested_collections(path: Path) -> dict[str, Any]:
+    """Read the harvested collections.json of a repository once per process.
 
     Args:
-        path: stone/{netloc}/collections.json.
+        path: bronze/_metadata/{netloc}/collections.json.
 
     Returns:
-        Collection uuid to {"handle", "name", "path"}, empty when the repository is not in stone.
+        Collection uuid to {"handle", "name", "path"}, empty when the repository was not harvested.
     """
     return load_json_if_exists(path) or {}
 
 
 def read_collection(layers: Layers, owner: str) -> tuple[str, str]:
     """Find the name and the full path of the collection an item belongs to: the uuid comes from
-    the item's bronze collection.json and the path from the stone harvest of its repository.
+    the item's bronze collection.json and the path from the harvest of its repository.
 
     Args:
         layers: Data layers.
         owner: Bronze item id.
 
     Returns:
-        Collection name and path, empty strings without a collection or a stone harvest.
+        Collection name and path, empty strings without a collection or a harvest.
     """
     folder = layers.bronze / owner
     collection = load_json_if_exists(folder / "collection.json") or {}
     receipt = Receipt.model_validate(load_json(folder / "receipt.json"))
-    stone = stone_collections(layers.stone / urlparse(receipt.api_base).netloc / "collections.json")
-    known = stone.get(collection.get("uuid"), {})
+    harvested = harvested_collections(
+        layers.metadata / urlparse(receipt.api_base).netloc / "collections.json"
+    )
+    known = harvested.get(collection.get("uuid"), {})
     return known.get("name") or collection.get("name") or "", known.get("path") or ""
 
 
@@ -643,19 +646,22 @@ def collect_meta(layers: Layers, doc_id: str) -> str:
     )
 
 
-def run_meta(root: Path, should_refresh: bool = False) -> None:
+def run_meta(
+    root: Path, should_refresh: bool = False, doc_ids: Collection[str] | None = None
+) -> None:
     """Step 3: collect the metadata of every document with a text into meta.json; documents with
     a meta.json are skipped unless should_refresh is set.
 
     Args:
         root: Data root.
         should_refresh: Whether to collect documents again after the code changed.
+        doc_ids: Documents to work on, such as those of one batch; all of silver when None.
     """
     layers = Layers(root)
     run_step(
         layers,
         "meta",
-        extracted_docs(layers, "meta"),
+        extracted_docs(layers, "meta", doc_ids),
         partial(collect_meta, layers),
         output=lambda doc_id: layers.documents / doc_id / "meta.json",
         should_refresh=should_refresh,

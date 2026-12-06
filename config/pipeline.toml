@@ -16,6 +16,13 @@ workers = 8
 [pipeline]
 workers = 8
 
+[batches]
+max_gigabytes = 8
+transfers = 16
+checkers = 32
+drive_pacer_min_sleep = "10ms"
+drive_pacer_burst = 200
+
 [roles]
 title_pages = 3
 min_title_chars = 100
@@ -55,5 +62,6 @@ split_seed = 2026
 train_share = 0.8
 validation_share = 0.1
 
-[platinum]
+[align]
 min_alignment_similarity = 0.3
+min_compression_ratio = 1.0

@@ -33,30 +33,35 @@ class Layers:
     """Folders of the data layers under one root.
 
     Attributes:
-        root: Data root holding stone/, bronze/, silver/, gold/, platinum/, licenses/ and
-            quarantine/.
+        root: Data root holding bronze/, silver/, gold/ and quarantine/.
     """
 
     root: Path
 
     @property
-    def stone(self) -> Path:
-        """Metadata of every repository item, one folder per repository, no files."""
-        return self.root / "stone"
-
-    @property
     def bronze(self) -> Path:
-        """Raw API responses and original files, one folder per repository item."""
+        """Raw data as fetched: one folder per repository item with its API responses and
+        original files, and the folders starting with «_» below."""
         return self.root / "bronze"
 
     @property
+    def metadata(self) -> Path:
+        """Harvested metadata of every repository item, one folder per repository, no files."""
+        return self.bronze / "_metadata"
+
+    @property
     def prefilter(self) -> Path:
-        """Catalog of stone items with their signals and the report of bronze step 1."""
+        """Catalog of harvested items with their signals and the prefilter report."""
         return self.bronze / "_prefilter"
 
     @property
+    def licenses(self) -> Path:
+        """Raw license bundles and bitstreams of the items behind aligned pairs."""
+        return self.bronze / "_licenses"
+
+    @property
     def silver(self) -> Path:
-        """Extracted text and structure of the documents still in the pipeline."""
+        """Cleaned and joined records: documents, their catalog, pairs and alignments."""
         return self.root / "silver"
 
     @property
@@ -65,29 +70,40 @@ class Layers:
         return self.silver / "documents"
 
     @property
-    def gold(self) -> Path:
+    def stages(self) -> Path:
+        """Outcome of every document per step, read by the funnel report."""
+        return self.silver / "_stages"
+
+    @property
+    def batches(self) -> Path:
+        """Summary of every batch run, one JSON file per batch."""
+        return self.silver / "_batches"
+
+    @property
+    def pushed(self) -> Path:
+        """Local record of every batch whose push to the drive finished, one JSON file per batch;
+        it stays local, so run_batches skips only what this data root pushed."""
+        return self.batches / "_pushed"
+
+    @property
+    def pairs(self) -> Path:
         """Candidate edges, accepted pairs, unmatched documents and splits."""
+        return self.silver / "pairs"
+
+    @property
+    def alignments(self) -> Path:
+        """Aligned examples with their source and target text, and the aligned pair list."""
+        return self.silver / "alignments"
+
+    @property
+    def gold(self) -> Path:
+        """The benchmark and its analytics without source text."""
         return self.root / "gold"
-
-    @property
-    def platinum(self) -> Path:
-        """Aligned examples of the benchmark and analytics without source text."""
-        return self.root / "platinum"
-
-    @property
-    def licenses(self) -> Path:
-        """Raw license bundles and bitstreams of the items behind aligned pairs."""
-        return self.root / "licenses"
 
     @property
     def quarantine(self) -> Path:
         """One JSON file per rejected document, with the stage and the reason."""
         return self.root / "quarantine"
-
-    @property
-    def stages(self) -> Path:
-        """Outcome of every document per step, read by the funnel report."""
-        return self.silver / "_stages"
 
 
 class DocumentRejected(Exception):
@@ -150,7 +166,9 @@ def quarantined_at(layers: Layers, doc_id: str) -> str | None:
     return record["stage"] if record else None
 
 
-def silver_docs(layers: Layers, stage: str | None = None) -> list[str]:
+def silver_docs(
+    layers: Layers, stage: str | None = None, doc_ids: Iterable[str] | None = None
+) -> list[str]:
     """List the dissertations and autoreferats in silver that a step works on; reviews and other
     files have a document.json too but go no further. A document quarantined by a later step
     passed this one, so a step still lists it and a fix that makes it pass can release it.
@@ -159,14 +177,21 @@ def silver_docs(layers: Layers, stage: str | None = None) -> list[str]:
         layers: Data layers.
         stage: The step asking. Documents it quarantined, and documents a later step
             quarantined, are listed too; without a step only documents that are not quarantined.
+        doc_ids: Documents to choose from, such as those of one batch; all of silver when None.
 
     Returns:
         Sorted document ids.
     """
+    paths = (
+        layers.documents.glob(f"{DOCUMENT_PREFIX}*/document.json")
+        if doc_ids is None
+        else (layers.documents / doc_id / "document.json" for doc_id in doc_ids)
+    )
     return sorted(
         path.parent.name
-        for path in layers.documents.glob(f"{DOCUMENT_PREFIX}*/document.json")
-        if load_json(path)["role"] in TEXT_ROLES
+        for path in paths
+        if path.exists()
+        and load_json(path)["role"] in TEXT_ROLES
         and is_open_to(quarantined_at(layers, path.parent.name), stage)
     )
 
@@ -186,20 +211,21 @@ def is_open_to(quarantined: str | None, stage: str | None) -> bool:
     return stage is not None and STEPS.index(quarantined) >= STEPS.index(stage)
 
 
-def extracted_docs(layers: Layers, stage: str) -> list[str]:
+def extracted_docs(layers: Layers, stage: str, doc_ids: Iterable[str] | None = None) -> list[str]:
     """List the dissertations and autoreferats whose text has been extracted, the documents the
     steps after the text step work on.
 
     Args:
         layers: Data layers.
         stage: The step asking, see silver_docs.
+        doc_ids: Documents to choose from; all of silver when None.
 
     Returns:
         Sorted document ids.
     """
     return [
         doc_id
-        for doc_id in silver_docs(layers, stage)
+        for doc_id in silver_docs(layers, stage, doc_ids)
         if (layers.documents / doc_id / "text.json").exists()
     ]
 

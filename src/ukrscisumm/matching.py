@@ -8,7 +8,7 @@ from typing import Any
 import polars as pl
 from pydantic import BaseModel
 
-from ukrscisumm.gold import SCORED_FEATURES, build_edges, read_content, select_documents
+from ukrscisumm.edges import SCORED_FEATURES, build_edges, read_content, select_documents
 from ukrscisumm.keys import are_authors_compatible, author_key, key_surname
 from ukrscisumm.pipeline import Layers
 from ukrscisumm.settings import REPOSITORY_ROOT, load_settings
@@ -327,8 +327,8 @@ def explain_unmatched(
     """List the documents without an accepted partner and say why. A document in the review
     queue says review; otherwise the strongest evidence wins: all its edges vetoed, a competing
     claim on its best partner, an edge below the review score; with no edge at all, a partner
-    that exists only as a .doc or .docx in the owner item, a partner stone knows but bronze lacks,
-    or no candidate.
+    that exists only as a .doc or .docx in the owner item, a partner that was harvested but not
+    fetched, or no candidate.
 
     Args:
         layers: Data layers.
@@ -339,8 +339,8 @@ def explain_unmatched(
         catalog: The silver catalog, which knows the files of every owner item.
 
     Returns:
-        Columns doc_id, role, owner, reason, best_partner, best_score and, for a partner stone
-        knows, stone_handle, stone_is_candidate and stone_signals.
+        Columns doc_id, role, owner, reason, best_partner, best_score and, for a harvested
+        partner, harvested_handle, harvested_is_candidate and harvested_signals.
     """
     review = load_settings().pairing.review_score
     accepted = pairs.filter(pl.col("decision") == "accepted")
@@ -354,7 +354,7 @@ def explain_unmatched(
     unsupported = set(
         catalog.filter(pl.col("format").is_in(UNSUPPORTED_FORMATS))["item"].unique().to_list()
     )
-    stone_index = stone_authors(layers, catalog)
+    harvested_index = harvested_authors(layers, catalog)
     rows = []
     for document in documents.iter_rows(named=True):
         doc_id, role = document["doc_id"], document["role"]
@@ -370,7 +370,7 @@ def explain_unmatched(
         )
         mine = edges.filter(pl.col(own) == doc_id).sort("score", descending=True)
         best = mine.row(0, named=True) if mine.height else None
-        stone: dict[str, Any] = {}
+        harvested: dict[str, Any] = {}
         if doc_id in review_partner:
             reason = "review"
         elif best is not None and mine["is_vetoed"].all():
@@ -381,7 +381,7 @@ def explain_unmatched(
             reason = "below_threshold"
         elif document["owner"] in unsupported:
             reason = "partner_unsupported_format"
-        elif stone := stone_partner(stone_index, document):
+        elif harvested := harvested_partner(harvested_index, document):
             reason = "partner_not_fetched"
         else:
             reason = "no_candidate"
@@ -393,9 +393,9 @@ def explain_unmatched(
                 "reason": reason,
                 "best_partner": best[other] if best else None,
                 "best_score": best["score"] if best else None,
-                "stone_handle": stone.get("handle"),
-                "stone_is_candidate": stone.get("is_candidate"),
-                "stone_signals": stone.get("signals"),
+                "harvested_handle": harvested.get("handle"),
+                "harvested_is_candidate": harvested.get("is_candidate"),
+                "harvested_signals": harvested.get("signals"),
             }
         )
     schema = {
@@ -405,17 +405,17 @@ def explain_unmatched(
         "reason": pl.String,
         "best_partner": pl.String,
         "best_score": pl.Float64,
-        "stone_handle": pl.String,
-        "stone_is_candidate": pl.Boolean,
-        "stone_signals": pl.List(pl.String),
+        "harvested_handle": pl.String,
+        "harvested_is_candidate": pl.Boolean,
+        "harvested_signals": pl.List(pl.String),
     }
     return pl.DataFrame(rows, schema=schema)
 
 
-def stone_authors(
+def harvested_authors(
     layers: Layers, catalog: pl.DataFrame
 ) -> dict[tuple[str, str], list[dict[str, Any]]]:
-    """Index the stone items that bronze lacks by repository and folded surname, to name the
+    """Index the harvested items that bronze lacks by repository and folded surname, to name the
     partner of an unmatched document that the prefilter did not select or that was not fetched.
 
     Args:
@@ -423,7 +423,7 @@ def stone_authors(
         catalog: The silver catalog; its items are the ones bronze holds.
 
     Returns:
-        Stone items per (repository, folded surname) with handle, is_candidate, signals and the
+        Harvested items per (repository, folded surname) with handle, is_candidate, signals and the
         author key.
     """
     path = layers.prefilter / "catalog.parquet"
@@ -431,7 +431,7 @@ def stone_authors(
         return {}
     fetched = set(catalog["item_uuid"].drop_nulls())
     repositories = catalog["repository"].unique().to_list()
-    stone = (
+    unfetched = (
         pl.scan_parquet(path)
         .filter(pl.col("repository").is_in(repositories) & ~pl.col("uuid").is_in(fetched))
         .filter(pl.col("authors").is_not_null())
@@ -439,7 +439,7 @@ def stone_authors(
         .collect()
     )
     index: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    for row in stone.iter_rows(named=True):
+    for row in unfetched.iter_rows(named=True):
         for author in row["authors"].split(";"):
             key = author_key(author)
             if key:
@@ -447,18 +447,18 @@ def stone_authors(
     return index
 
 
-def stone_partner(
+def harvested_partner(
     index: dict[tuple[str, str], list[dict[str, Any]]], document: dict[str, Any]
 ) -> dict[str, Any]:
-    """Find a stone item of the same repository with a compatible author that could hold the
+    """Find a harvested item of the same repository with a compatible author that could hold the
     partner of a document.
 
     Args:
-        index: Stone items from stone_authors.
+        index: Harvested items from harvested_authors.
         document: Row of the unmatched document.
 
     Returns:
-        The first compatible stone item, empty if there is none.
+        The first compatible harvested item, empty if there is none.
     """
     key = document["author_key"]
     if not key:
@@ -469,8 +469,25 @@ def stone_partner(
     return {}
 
 
+def single_dissertations(unmatched: pl.DataFrame) -> pl.DataFrame:
+    """List the dissertations without an accepted partner as single units, whose own Ukrainian
+    annotation align uses as the target. A single's id is «s-» and the hex digits of its
+    document id.
+
+    Args:
+        unmatched: Unmatched documents from explain_unmatched.
+
+    Returns:
+        Columns pair_id and dissertation, one row per unmatched dissertation.
+    """
+    return unmatched.filter(pl.col("role") == "dissertation").select(
+        pl.concat_str(pl.lit("s-"), pl.col("doc_id").str.strip_prefix("d-")).alias("pair_id"),
+        pl.col("doc_id").alias("dissertation"),
+    )
+
+
 def write_report(layers: Layers, pairs: pl.DataFrame, unmatched: pl.DataFrame) -> None:
-    """Write gold/_pairs.md: counts and the review queue with the evidence side by side, for
+    """Write silver/pairs/_pairs.md: counts and the review queue with the evidence side by side, for
     filling in config/pair_overrides.toml.
 
     Args:
@@ -499,13 +516,14 @@ def write_report(layers: Layers, pairs: pl.DataFrame, unmatched: pl.DataFrame) -
         columns,
         [[round(v, 3) if isinstance(v, float) else v for v in row] for row in review.rows()],
     )
-    write_text(layers.gold / "_pairs.md", "\n".join(lines) + "\n")
+    write_text(layers.pairs / "_pairs.md", "\n".join(lines) + "\n")
 
 
-def run_gold(root: Path) -> None:
-    """Gold: block, featurize and score the candidate edges, match them one to one, explain every
-    unmatched document, assign the splits and write gold/edges.parquet, pairs.parquet,
-    unmatched.parquet, splits.parquet and _pairs.md.
+def run_pairing(root: Path) -> None:
+    """Silver step 7: block, featurize and score the candidate edges, match them one to one,
+    explain every unmatched document, list the single dissertations, assign the splits and write
+    silver/pairs/edges.parquet, pairs.parquet, unmatched.parquet, singles.parquet, splits.parquet
+    and _pairs.md.
 
     Args:
         root: Data root.
@@ -516,13 +534,16 @@ def run_gold(root: Path) -> None:
     edges = build_edges(layers, documents)
     pairs, variants = build_pairs(layers, documents, edges, load_overrides())
     unmatched = explain_unmatched(layers, documents, edges, pairs, variants, catalog)
-    pairs.write_parquet(layers.gold / "pairs.parquet")
-    unmatched.write_parquet(layers.gold / "unmatched.parquet")
-    write_splits(layers, build_splits(pairs, documents))
+    pairs.write_parquet(layers.pairs / "pairs.parquet")
+    unmatched.write_parquet(layers.pairs / "unmatched.parquet")
+    singles = single_dissertations(unmatched)
+    singles.write_parquet(layers.pairs / "singles.parquet")
+    write_splits(layers, build_splits(pairs, singles, documents))
     write_report(layers, pairs, unmatched)
     logger.info(
-        "gold: %s pairs, %d unmatched %s",
+        "pair: %s pairs, %d unmatched %s, %d single dissertations",
         dict(pairs.group_by("decision").len().iter_rows()),
         unmatched.height,
         dict(unmatched.group_by("reason").len().iter_rows()),
+        singles.height,
     )

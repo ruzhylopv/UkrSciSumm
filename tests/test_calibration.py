@@ -8,7 +8,7 @@ from ukrscisumm.calibration import (
     known_positives,
     same_day_negatives,
 )
-from ukrscisumm.gold import build_candidates, edge_features, score_edges, select_documents
+from ukrscisumm.edges import build_candidates, edge_features, score_edges, select_documents
 from ukrscisumm.matching import Override, PairOverrides
 from ukrscisumm.pipeline import Layers
 
@@ -19,9 +19,9 @@ def owners_of(documents: pl.DataFrame, pairs: pl.DataFrame) -> set[tuple[str, st
 
 
 def test_known_positives_are_the_items_with_one_dissertation_and_one_autoreferat(
-    gold_catalog: pl.DataFrame,
+    pairing_catalog: pl.DataFrame,
 ) -> None:
-    documents = select_documents(gold_catalog)
+    documents = select_documents(pairing_catalog)
     assert owners_of(documents, known_positives(documents)) == {
         ("onua-1", "onua-1"),
         ("onua-2", "onua-2"),
@@ -29,17 +29,17 @@ def test_known_positives_are_the_items_with_one_dissertation_and_one_autoreferat
 
 
 def test_same_day_negatives_cross_positives_of_one_council_and_year(
-    gold_catalog: pl.DataFrame,
+    pairing_catalog: pl.DataFrame,
 ) -> None:
-    documents = select_documents(gold_catalog)
+    documents = select_documents(pairing_catalog)
     crosses = same_day_negatives(documents, known_positives(documents))
     assert owners_of(documents, crosses) == {("onua-1", "onua-2"), ("onua-2", "onua-1")}
 
 
 def test_positives_outscore_the_hard_negatives_on_pdf_evidence(
-    layers: Layers, gold_catalog: pl.DataFrame
+    layers: Layers, pairing_catalog: pl.DataFrame
 ) -> None:
-    documents = select_documents(gold_catalog)
+    documents = select_documents(pairing_catalog)
     edges = score_edges(edge_features(layers, documents, build_candidates(documents)))
     overrides = PairOverrides(
         reject=[Override(dissertation="d-unknown", autoreferat="a-unknown", note="not in data")]
@@ -57,10 +57,10 @@ def test_positives_outscore_the_hard_negatives_on_pdf_evidence(
     assert metrics["thresholds"]["accept_score"]["recall"] == 1.0
 
 
-def test_witnesses_report_accepted_pair_trap_and_unmatched(gold_catalog: pl.DataFrame) -> None:
-    owners = dict(gold_catalog.select("doc_id", "owner").iter_rows())
+def test_witnesses_report_accepted_pair_trap_and_unmatched(pairing_catalog: pl.DataFrame) -> None:
+    owners = dict(pairing_catalog.select("doc_id", "owner").iter_rows())
     by_owner = {
-        (owner, role): doc for (doc, owner), role in zip(owners.items(), gold_catalog["role"])
+        (owner, role): doc for (doc, owner), role in zip(owners.items(), pairing_catalog["role"])
     }
     pairs = pl.DataFrame(
         {
@@ -91,7 +91,9 @@ def test_witnesses_report_accepted_pair_trap_and_unmatched(gold_catalog: pl.Data
         Witness(case="not in the root", items=["missing-1"], expect="no_documents"),
         Witness(case="admin", items=["onua-3"], expect="no_documents"),
     ]
-    results = {r["case"]: r for r in evaluate_witnesses(witnesses, gold_catalog, pairs, unmatched)}
+    results = {
+        r["case"]: r for r in evaluate_witnesses(witnesses, pairing_catalog, pairs, unmatched)
+    }
     assert results["split pair"]["is_ok"] and results["trap"]["is_ok"]
     assert results["trap unmatched"]["is_ok"]
     assert results["not in the root"]["is_present"] is False

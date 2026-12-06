@@ -42,6 +42,9 @@ SENTENCE = r"(?:^\s*|(?<=[.!?] ))"
 ORDINAL_MARK = re.compile(
     SENTENCE + r"(?:(?:у|в)\s+)?(" + "|".join(ORDINALS) + r")\w*\s+розділ", re.I | re.M
 )
+TRAILING_ORDINAL_MARK = re.compile(
+    SENTENCE + r"(?:(?:у|в)\s+)?розділ\w*\s+(" + "|".join(ORDINALS) + r")\w*", re.I | re.M
+)
 NUMBER_MARK = re.compile(SENTENCE + r"(?:(?:у|в)\s+)?розділ\w*\s+" + NUMBER + r"\b", re.I | re.M)
 CHAPTER_COUNT = ignore_case(r"(\d{1,2}|" + "|".join(COUNTS) + r")\s+розділ")
 
@@ -63,8 +66,8 @@ def stem_value(stems: dict[str, int], word: str, is_full: bool = False) -> int:
 
 def chapter_markers(document: Document, lo: int, hi: int) -> list[tuple[int, int, str]]:
     """Find where each chapter summary starts: «У першому розділі», «Другий розділ ‒»,
-    «У розділі 3». Only the autoreferat's own markers are used; a summary without one is found
-    by platinum, which knows the dissertation's chapter titles.
+    «Розділ перший», «У розділі 3». Only the autoreferat's own markers are used; a summary
+    without one is found by the align step, which knows the dissertation's chapter titles.
 
     Args:
         document: The autoreferat.
@@ -76,10 +79,10 @@ def chapter_markers(document: Document, lo: int, hi: int) -> list[tuple[int, int
     """
     text = document.text[lo:hi]
     hits = []
-    for pattern in (ORDINAL_MARK, NUMBER_MARK):
+    for pattern in (ORDINAL_MARK, TRAILING_ORDINAL_MARK, NUMBER_MARK):
         for match in pattern.finditer(text):
             word = match.group(1)
-            n = stem_value(ORDINALS, word) if pattern is ORDINAL_MARK else to_int(word)
+            n = to_int(word) if pattern is NUMBER_MARK else stem_value(ORDINALS, word)
             marker = match.group(0)
             hits.append((match.start() + len(marker) - len(marker.lstrip()) + lo, n, "marker"))
     markers: list[tuple[int, int, str]] = []

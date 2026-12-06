@@ -1,6 +1,7 @@
 import re
 import statistics
 from collections import Counter
+from collections.abc import Collection
 from functools import cache, partial
 from itertools import pairwise
 from pathlib import Path
@@ -8,7 +9,8 @@ from typing import Any
 
 from lingua import IsoCode639_1, LanguageDetector, LanguageDetectorBuilder
 
-from ukrscisumm.glyphs import fix_glyphs, fix_latin_i, is_broken
+from ukrscisumm.fetch import stored_name
+from ukrscisumm.glyphs import fix_encoding, fix_latin_i, is_broken, is_misdecoded
 from ukrscisumm.models import DocumentRecord, DocumentText
 from ukrscisumm.pdf import pdftotext, pdftotext_version
 from ukrscisumm.pipeline import DocumentRejected, Layers, run_step, silver_docs, update_diagnostics
@@ -183,20 +185,24 @@ def extract_text(path: Path) -> tuple[list[str], list[str], list[list[int]], dic
 
     Returns:
         Raw pages, clean pages, paragraph starts per clean page and diagnostics: page count,
-        glyph-fixed pages, characters per page, needs_ocr for a scan, Cyrillic ratio before and
-        after cleaning, removed lines. A RuntimeError is raised when pdftotext cannot read the
-        PDF.
+        glyph-fixed and recoded pages, characters per page, needs_ocr for a scan, Cyrillic ratio
+        before and after cleaning, removed lines. A RuntimeError is raised when pdftotext cannot
+        read the PDF.
     """
     min_page_chars = load_settings().texts.min_page_chars
     raw = pdftotext(path)
     glyph_fixed_pages = [n for n, page in enumerate(raw, 1) if is_broken(page)]
-    fixed = [fix_latin_i(fix_glyphs(page) if is_broken(page) else page) for page in raw]
+    recoded_pages = [
+        n for n, page in enumerate(raw, 1) if not is_broken(page) and is_misdecoded(page)
+    ]
+    fixed = [fix_latin_i(fix_encoding(page)) for page in raw]
     clean, paragraphs, removed = clean_pages(fixed)
     chars = [len("".join(page.split())) for page in raw]
     median = statistics.median(chars) if chars else 0
     diagnostics = {
         "pages": len(raw),
         "glyph_fixed_pages": glyph_fixed_pages,
+        "recoded_pages": recoded_pages,
         "median_chars_per_page": median,
         "low_text_pages": [n for n, count in enumerate(chars, 1) if count < min_page_chars],
         "needs_ocr": median < min_page_chars,
@@ -314,7 +320,7 @@ def extract_document(layers: Layers, doc_id: str) -> str:
     source = {"role": record.role, "owner": record.owner, "file": record.file}
     try:
         raw, clean, paragraphs, diagnostics = extract_text(
-            layers.bronze / record.owner / record.file
+            layers.bronze / record.owner / stored_name(record.file)
         )
     except RuntimeError as error:
         raise DocumentRejected("unreadable_pdf", {**source, "error": repr(error)}) from error
@@ -331,13 +337,17 @@ def extract_document(layers: Layers, doc_id: str) -> str:
     update_diagnostics(layers, doc_id, "text", {**diagnostics, "pdftotext": pdftotext_version()})
     save_json(folder / "text.json", language)
     shares = " ".join(f"{code}={share}" for code, share in language.language_shares.items())
-    glyphs = diagnostics["glyph_fixed_pages"]
-    return f"{record.role} {diagnostics['pages']}p cyr={diagnostics['cyrillic_ratio']} {shares}" + (
-        f", glyphs fixed on {len(glyphs)}p" if glyphs else ""
+    glyphs, recoded = diagnostics["glyph_fixed_pages"], diagnostics["recoded_pages"]
+    return (
+        f"{record.role} {diagnostics['pages']}p cyr={diagnostics['cyrillic_ratio']} {shares}"
+        + (f", glyphs fixed on {len(glyphs)}p" if glyphs else "")
+        + (f", recoded from cp1251 on {len(recoded)}p" if recoded else "")
     )
 
 
-def run_texts(root: Path, should_refresh: bool = False) -> None:
+def run_texts(
+    root: Path, should_refresh: bool = False, doc_ids: Collection[str] | None = None
+) -> None:
     """Step 2: extract page-level text, detect its language and run quality checks for every
     dissertation and autoreferat in silver. Documents with a text.json, and those this step
     quarantined, are skipped unless should_refresh is set; a refreshed document that now passes
@@ -346,12 +356,13 @@ def run_texts(root: Path, should_refresh: bool = False) -> None:
     Args:
         root: Data root.
         should_refresh: Whether to extract documents again after the code or thresholds changed.
+        doc_ids: Documents to work on, such as those of one batch; all of silver when None.
     """
     layers = Layers(root)
     run_step(
         layers,
         "text",
-        silver_docs(layers, "text"),
+        silver_docs(layers, "text", doc_ids),
         partial(extract_document, layers),
         output=lambda doc_id: layers.documents / doc_id / "text.json",
         should_refresh=should_refresh,
