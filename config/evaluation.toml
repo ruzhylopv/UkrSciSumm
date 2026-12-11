@@ -1,0 +1,18 @@
+[rouge]
+rouge_types = ["rouge1", "rouge2", "rougeL"]
+
+[chrf]
+char_order = 6
+word_order = 2
+beta = 2
+
+[bertscore]
+model_id = "FacebookAI/xlm-roberta-large"
+num_layers = 17
+device = "cuda"
+batch_size = 16
+
+[bootstrap]
+resamples = 1000
+seed = 2026
+confidence = 0.95

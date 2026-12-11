@@ -101,9 +101,9 @@ nice scripts/jupiter/setup_env.sh
 ```
 
 `setup_env.sh` refuses to run inside a job or on a non-aarch64 machine, installs the
-managed interpreter, runs `uv sync --locked --extra training` (the training extra
-includes the inference extra), verifies the environment against `uv.lock`, and imports
-the ML libraries without touching CUDA. `scripts/jupiter/setup_env.sh --check` only
+managed interpreter, runs `uv sync --locked --extra training --extra evaluation` (both
+extras include the inference extra), verifies the environment against `uv.lock`, and
+imports the ML and metric libraries without touching CUDA. `scripts/jupiter/setup_env.sh --check` only
 verifies. The first run downloads several GB of wheels.
 
 ## Staging
@@ -136,6 +136,7 @@ downloading.
 | LoRA, one GPU   | `lora-single`     | 1              | 1 used        | 288           | `python scripts/train_sft.py`                                            |
 | LoRA, DDP       | `lora-ddp`        | 1              | 4             | 288           | `torchrun --standalone --nproc-per-node 4`                               |
 | Full SFT, FSDP2 | `full-fsdp2`      | 1              | 4             | 288           | `accelerate launch --config_file config/accelerate_fsdp2.yaml`           |
+| Evaluation      | `evaluation`      | 1              | 1             | 72            | `srun` runs one `ukrscisumm evaluate` on the test split                  |
 
 Inference runs independent model replicas: Lapa in BF16 needs about 24 GB, which fits one
 96 GB GPU, so four workers use the whole node, as the billing rule expects, without
@@ -169,12 +170,15 @@ log the node list, GPU names, driver version, and Git commit. `submit.sh` adds
     The preflight runs on the login node with `HF_HUB_OFFLINE=1`: `summarize --check-only`
     validates requests, silver spans, existing shards, and the cached configuration and
     tokenizer; `train_sft.py --check-only` validates the configuration, splits, output
-    directory, and resume checkpoint. Neither loads weights or touches a GPU.
+    directory, and resume checkpoint; `evaluate --check-only` validates the predictions
+    against the release and confirms the encoder is cached. None loads weights or touches
+    a GPU.
 
 02. After explicit approval of the allocation, rerun the same command with `--submit`.
 
 03. Monitor with `scripts/jupiter/job_status.sh <jobid> [run_dir]` (queue, accounting with
-    job steps, log tail, LLview link, shard progress or checkpoint completeness).
+    job steps, log tail, LLview link, shard progress with evaluation metrics, or
+    checkpoint completeness).
 
 Wall time is required for production profiles (at most 12:00:00) and defaults to
 00:30:00 on the development reservation (at most 02:00:00).

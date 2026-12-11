@@ -11,7 +11,8 @@ from ukrscisumm.calibration import run_pairing_eval
 from ukrscisumm.catalog import run_catalog
 from ukrscisumm.check import run_check
 from ukrscisumm.classify import run_classify
-from ukrscisumm.export import run_export
+from ukrscisumm.evaluation.config import EVALUATION_CONFIG_PATH, load_evaluation_config
+from ukrscisumm.export import TASKS, run_export
 from ukrscisumm.fetch import (
     ListingMethod,
     PoliteSession,
@@ -35,6 +36,7 @@ from ukrscisumm.matching import run_pairing
 from ukrscisumm.meta import run_meta
 from ukrscisumm.pipeline import Layers, configure_logging
 from ukrscisumm.prefilter import run_prefilter
+from ukrscisumm.release import build_dataset_release, load_token_counter
 from ukrscisumm.repositories import filter_repositories
 from ukrscisumm.settings import DATA_ROOT, REPOSITORY_ROOT, load_settings
 from ukrscisumm.structure import run_structure
@@ -463,3 +465,103 @@ def checkpoints(
     """Report the status, final artifacts and checkpoint completeness of a training run, with
     the newest complete checkpoint to resume from."""
     typer.echo(json.dumps(describe_training_run(output_dir), ensure_ascii=False, indent=2))
+
+
+@app.command("dataset-release")
+def dataset_release(
+    version: Annotated[
+        str, typer.Option(help="Release version, passed to training as --dataset-version.")
+    ],
+    max_source_tokens: Annotated[
+        int, typer.Option(min=1, help="Largest source length in model tokens, in every split.")
+    ],
+    output_dir: Annotated[Path, typer.Option(help="New release directory.")],
+    task: Annotated[
+        list[str] | None,
+        typer.Option(help=f"Benchmark task to release, repeatable; default all of {TASKS}."),
+    ] = None,
+    model_config: Annotated[
+        Path, typer.Option(help="Model TOML whose tokenizer counts tokens.")
+    ] = CONFIG
+    / "lapa.toml",
+    local_files_only: Annotated[bool, typer.Option(help="Load only the cached tokenizer.")] = False,
+    root: RootOption = DATA_ROOT,
+) -> None:
+    """Freeze train, validation and test files of the gold benchmark from the split assignment
+    in silver/pairs/splits.parquet, with leakage checks and a manifest."""
+    count_tokens, tokenizer_identity = load_token_counter(model_config, local_files_only)
+    manifest = build_dataset_release(
+        root,
+        version,
+        task or list(TASKS),
+        max_source_tokens,
+        output_dir,
+        count_tokens,
+        tokenizer_identity,
+    )
+    shown = ("version", "split_settings", "counts", "train_reference_tokens", "test_hash")
+    typer.echo(json.dumps({key: manifest[key] for key in shown}, ensure_ascii=False, indent=2))
+
+
+@app.command()
+def evaluate(
+    dataset: Annotated[
+        Path, typer.Option(help="Dataset release directory; only its test split is scored.")
+    ],
+    predictions: Annotated[
+        Path, typer.Option(help="Inference run directory holding summaries.jsonl.")
+    ],
+    output_dir: Annotated[
+        Path | None, typer.Option(help="Destination, PREDICTIONS/evaluation by default.")
+    ] = None,
+    metrics: Annotated[
+        str, typer.Option(help="Comma-separated subset of rouge, chrf and bertscore.")
+    ] = "rouge,chrf,bertscore",
+    config_path: Annotated[
+        Path, typer.Option("--config", help="Evaluation TOML.")
+    ] = EVALUATION_CONFIG_PATH,
+    local_files_only: Annotated[bool, typer.Option(help="Load only the cached encoder.")] = False,
+    check_only: Annotated[
+        bool,
+        typer.Option(
+            help="Check the release, predictions and trained model, and that the encoder is "
+            "cached, without loading weights, then exit."
+        ),
+    ] = False,
+    overwrite: Annotated[bool, typer.Option(help="Replace an existing output directory.")] = False,
+) -> None:
+    """Score one model's predictions on the test split of a dataset release with lemmatized
+    ROUGE, chrF++ and BERTScore, with clustered bootstrap intervals and no text in the
+    outputs."""
+    from ukrscisumm.evaluation.scoring import run_evaluation
+
+    result = run_evaluation(
+        dataset,
+        predictions,
+        load_evaluation_config(config_path),
+        [name.strip() for name in metrics.split(",") if name.strip()],
+        output_dir,
+        local_files_only,
+        check_only,
+        overwrite,
+        config_path,
+    )
+    if check_only:
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+@app.command("compare-evaluations")
+def compare_evaluations_command(
+    baseline: Annotated[
+        Path, typer.Option(help="Evaluation directory of the baseline, the base model.")
+    ],
+    candidate: Annotated[
+        list[Path], typer.Option(help="Evaluation directory of a trained model, repeatable.")
+    ],
+    output_dir: Annotated[Path, typer.Option(help="New directory for the comparison.")],
+) -> None:
+    """Compare trained models with the baseline on the same test split by paired clustered
+    bootstrap differences; write comparison.json and comparison.md."""
+    from ukrscisumm.evaluation.scoring import compare_evaluations
+
+    compare_evaluations(baseline, candidate, output_dir)

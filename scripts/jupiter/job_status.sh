@@ -6,7 +6,8 @@ usage() {
 Usage: scripts/jupiter/job_status.sh JOBID [RUN_DIR]
 
 Show the Slurm state of a job, the end of its log and, with RUN_DIR, the progress of an
-inference run (shard records) or a training run (checkpoint completeness). Read-only.
+inference run (shard records and evaluation metrics, when scored) or a training run
+(checkpoint completeness). Read-only.
 EOF
 }
 
@@ -51,6 +52,10 @@ if ((${#shards[@]})); then
     done
     if [[ -f $run_dir/summaries.report.json ]]; then
         cat "$run_dir/summaries.report.json"
+    fi
+    if [[ -f $run_dir/evaluation/metrics.json ]]; then
+        echo "== Evaluation metrics in $run_dir/evaluation"
+        cat "$run_dir/evaluation/metrics.json"
     fi
 else
     echo "== Training run $run_dir"

@@ -45,7 +45,7 @@ configure_job_environment() {
         "commit=$(git -C "$UKRSCISUMM_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,noheader ||
         echo "nvidia-smi sees no GPU in the batch step; job steps get their own binding" >&2
-    uv sync --locked --offline --extra training --check
+    uv sync --locked --offline --extra training --extra evaluation --check
 }
 
 require_gpu_count() {
