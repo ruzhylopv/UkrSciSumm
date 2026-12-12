@@ -43,7 +43,8 @@ if $should_install; then
     uv python install
     uv sync --locked --extra training --extra evaluation
 fi
-uv sync --locked --offline --extra training --extra evaluation --check
+uv sync --locked --offline --extra training --extra evaluation --check --inexact \
+    --no-install-package nvidia-cusparselt-cu13
 uv run --locked --offline --no-sync python -c '
 import platform, sys
 import accelerate, datasets, peft, pymorphy3, rouge_score, sacrebleu, torch, transformers, trl

@@ -154,7 +154,11 @@ local rendezvous need no `MASTER_ADDR`; the JSC network variables are exported a
 Multi-node training is not templated.
 
 Both job scripts verify the environment with `uv sync --locked --offline --check` and
-log the node list, GPU names, driver version, and Git commit. `submit.sh` adds
+log the node list, GPU names, driver version, and Git commit. The check skips
+`nvidia-cusparselt-cu13` (`--inexact --no-install-package`): its aarch64 wheel records
+the platform tag `manylinux2014_sbsa`, which uv does not recognize, so uv reports the
+installed package as mismatched after every reinstall (checked on JUPITER 2026-12-12).
+Every other locked package is still checked. `submit.sh` adds
 `--account`, `--time`, `--output`, `--chdir`, and, for development, the reservation.
 
 ## Submission workflow
