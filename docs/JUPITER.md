@@ -189,7 +189,8 @@ Every other locked package is still checked. `submit.sh` adds
 
 02. After explicit approval of the allocation, rerun the same command with `--submit`.
 
-03. Monitor with `scripts/jupiter/job_status.sh <jobid> [run_dir]` (queue, accounting with
+03. List all your jobs with `make jobs` (`ACTIVE=1`, `SINCE=YYYY-MM-DD`; `make jobs-watch`
+    redraws it every minute). Monitor one with `scripts/jupiter/job_status.sh <jobid> [run_dir]` (queue, accounting with
     job steps, log tail, LLview link, shard progress with evaluation metrics, or
     checkpoint completeness).
 
