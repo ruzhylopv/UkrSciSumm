@@ -100,6 +100,15 @@ git clone <repository-url> UkrSciSumm && cd UkrSciSumm
 nice scripts/jupiter/setup_env.sh
 ```
 
+After every later login, one line prepares the shell: it activates the project, puts
+`uv` on `PATH`, exports the locations below and changes to the repository. `$PROJECT` is
+not set yet at that point, so give the clone's full path, or define an alias for this line
+in `~/.bashrc`:
+
+```bash
+source <clone>/scripts/jupiter/login.sh <project>
+```
+
 `setup_env.sh` refuses to run inside a job or on a non-aarch64 machine, installs the
 managed interpreter, runs `uv sync --locked --extra training --extra evaluation` (both
 extras include the inference extra), verifies the environment against `uv.lock`, and
