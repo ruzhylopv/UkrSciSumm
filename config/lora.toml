@@ -1,5 +1,6 @@
 [model]
 model_id = "lapa-llm/lapa-v0.1.3-instruct"
+revision = "66ba3ebfa6baa17bc2b3222f3908c30152ae104f"
 dtype = "bfloat16"
 attn_implementation = "sdpa"
 
