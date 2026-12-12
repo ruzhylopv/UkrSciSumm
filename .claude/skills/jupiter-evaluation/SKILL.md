@@ -19,7 +19,7 @@ and each trained model is compared with the baseline. Metrics are computed on te
 Generating summaries is `/jupiter-inference`, training is `/jupiter-training`; this skill
 decides which runs are needed and hands over the commands. Writing or changing the code is
 `/evaluation-metrics`. This skill never assigns splits, edits metric settings, the gold
-benchmark, `config/test_authors.toml` or prediction records.
+benchmark, `test_authors.toml` of the data root or prediction records.
 
 ## Safety rules
 

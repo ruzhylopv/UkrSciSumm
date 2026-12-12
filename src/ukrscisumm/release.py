@@ -18,7 +18,7 @@ from ukrscisumm.llm.huggingface import (
 )
 from ukrscisumm.pipeline import Layers
 from ukrscisumm.settings import load_settings
-from ukrscisumm.splits import TEST_AUTHORS_PATH, load_test_authors
+from ukrscisumm.splits import load_test_authors
 from ukrscisumm.storage import load_json, save_json
 from ukrscisumm.summarization.prompts import section_summary_messages
 from ukrscisumm.training.artifacts import collect_code_revision, utc_timestamp
@@ -362,7 +362,7 @@ def build_dataset_release(
         for name in (TRAIN_FILE, VALIDATION_FILE, REQUESTS_FILE, REFERENCES_FILE)
     }
     pairing = load_settings().pairing
-    test_authors = load_test_authors()
+    test_authors = load_test_authors(layers.test_authors)
     manifest: dict[str, object] = {
         "version": version,
         "created_at": utc_timestamp(),
@@ -370,7 +370,7 @@ def build_dataset_release(
         "sources": {
             "gold_manifest": file_digest(layers.gold / "benchmark" / "manifest.json"),
             "splits": file_digest(layers.pairs / "splits.parquet"),
-            "test_authors": file_digest(TEST_AUTHORS_PATH),
+            "test_authors": file_digest(layers.test_authors),
         },
         "split_settings": {
             "split_seed": pairing.split_seed,

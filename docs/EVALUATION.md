@@ -39,7 +39,7 @@ alignment warnings and metadata.
 dissertation by its folded author key, so all works of one author share a split.
 `assign_split` hashes `split_seed` (2026) with the key and compares the position with
 `train_share` (0.8) and `validation_share` (0.1) from `[pairing]` in
-`config/pipeline.toml`; the rest is test. Authors listed in `config/test_authors.toml`
+`config/pipeline.toml`; the rest is test. Authors listed in `test_authors.toml` of the data root
 are always in test, and once `is_published = true` the hash puts nobody else into test.
 `build_splits` and `write_splits` run in `ukrscisumm pair` and write
 `silver/pairs/splits.parquet` (`pair_id`, `author_key`, `split`), which `ukrscisumm export`
@@ -187,7 +187,7 @@ uv run ukrscisumm dataset-release --root <data root> --version <version> \
 
 - **Manifest.** `version`, creation time, code revision; digests of
   `gold/benchmark/manifest.json`, `silver/pairs/splits.parquet` and
-  `config/test_authors.toml`; `split_seed`, `train_share`, `validation_share` and
+  `test_authors.toml`; `split_seed`, `train_share`, `validation_share` and
   `is_published`; tasks; the length limits (`max_source_tokens`, `max_sequence_tokens`,
   `prompt_version`) with tokenizer id and revision; counts kept and excluded per split and
   task, with excluded ids and, separately, the ids excluded by the sequence limit; quantiles (50, 90, 95, 99 %) and maximum of
@@ -201,7 +201,7 @@ uv run ukrscisumm dataset-release --root <data root> --version <version> \
   given to training.
 - **Stability of test.** `assign_split` is deterministic per author, so new documents do
   not move existing authors, but a changed `split_seed` or share does. Until
-  `config/test_authors.toml` lists the test authors with `is_published = true`, a later
+  `test_authors.toml` lists the test authors with `is_published = true`, a later
   release can have another test set. Comparisons are only valid within one `test_hash`.
 
 ### Prediction generation
@@ -400,15 +400,15 @@ words, and the location of the `evaluation/` directories. Text-free outputs go t
 The code implements the proposed column. `max_new_tokens`, `--max-source-tokens` and
 the test set freeze are chosen when the workflow runs and recorded in its report.
 
-| Decision              | Proposed                                                                                                                 | Alternative                                                             |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| Lemmatizer            | pymorphy3 first parse: offline wheels, fast                                                                              | Stanza Ukrainian: contextual, needs model staging and a GPU or slow CPU |
-| ROUGE-L variant       | `rougeL` over the whole summary                                                                                          | `rougeLsum` with a Ukrainian sentence splitter                          |
-| `max_new_tokens`      | from train reference length quantiles, recorded                                                                          | `auto` (remaining context, up to 4096)                                  |
-| `--max-source-tokens` | training `max_seq_length` minus prompt and output tokens, same for all splits                                            | no limit, with failed long requests                                     |
-| Test set freeze       | list the test authors in `config/test_authors.toml` and set `is_published = true` before the first final test evaluation | keep hashing; test may change with split settings                       |
-| BERTScore encoder     | `FacebookAI/xlm-roberta-large`, layer 17                                                                                 | a Ukrainian encoder, without bert-score's layer tuning                  |
-| chrF++ case           | case-sensitive (sacrebleu default)                                                                                       | lowercase                                                               |
+| Decision              | Proposed                                                                                                                           | Alternative                                                             |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Lemmatizer            | pymorphy3 first parse: offline wheels, fast                                                                                        | Stanza Ukrainian: contextual, needs model staging and a GPU or slow CPU |
+| ROUGE-L variant       | `rougeL` over the whole summary                                                                                                    | `rougeLsum` with a Ukrainian sentence splitter                          |
+| `max_new_tokens`      | from train reference length quantiles, recorded                                                                                    | `auto` (remaining context, up to 4096)                                  |
+| `--max-source-tokens` | training `max_seq_length` minus prompt and output tokens, same for all splits                                                      | no limit, with failed long requests                                     |
+| Test set freeze       | list the test authors in `test_authors.toml` of the data root and set `is_published = true` before the first final test evaluation | keep hashing; test may change with split settings                       |
+| BERTScore encoder     | `FacebookAI/xlm-roberta-large`, layer 17                                                                                           | a Ukrainian encoder, without bert-score's layer tuning                  |
+| chrF++ case           | case-sensitive (sacrebleu default)                                                                                                 | lowercase                                                               |
 
 ## Limitations
 

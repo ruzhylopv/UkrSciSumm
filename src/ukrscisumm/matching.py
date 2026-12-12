@@ -12,7 +12,7 @@ from ukrscisumm.edges import SCORED_FEATURES, build_edges, read_content, select_
 from ukrscisumm.keys import are_authors_compatible, author_key, key_surname
 from ukrscisumm.pipeline import Layers
 from ukrscisumm.settings import REPOSITORY_ROOT, load_settings
-from ukrscisumm.splits import build_splits, write_splits
+from ukrscisumm.splits import build_splits, load_test_authors, write_splits
 from ukrscisumm.storage import markdown_table, write_text
 from ukrscisumm.text import containment, translit
 
@@ -538,7 +538,8 @@ def run_pairing(root: Path) -> None:
     unmatched.write_parquet(layers.pairs / "unmatched.parquet")
     singles = single_dissertations(unmatched)
     singles.write_parquet(layers.pairs / "singles.parquet")
-    write_splits(layers, build_splits(pairs, singles, documents))
+    frozen = load_test_authors(layers.test_authors)
+    write_splits(layers, build_splits(pairs, singles, documents, frozen))
     write_report(layers, pairs, unmatched)
     logger.info(
         "pair: %s pairs, %d unmatched %s, %d single dissertations",
