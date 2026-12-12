@@ -53,7 +53,7 @@ storage.
 **Models.** One base checkpoint, `lapa-llm/lapa-v0.1.3-instruct` (Gemma 3 architecture,
 `config/lapa.toml`), in three variants: the base model, a LoRA adapter
 (`<run>/adapter`) and a Full SFT export (`<run>/model`). Fine-tuning uses the prompt
-`example-uk-section-summary-v1` and `max_seq_length = 8192` (`config/lora.toml`).
+`example-uk-section-summary-v1` and `max_seq_length = 65536` (`config/lora.toml`).
 
 **Compute.** GPU work runs on the JUPITER Booster: four GH200 per node, nodes billed whole,
 no internet on compute nodes, everything staged under `$PROJECT`. Jobs go through
