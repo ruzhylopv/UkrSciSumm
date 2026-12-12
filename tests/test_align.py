@@ -267,6 +267,7 @@ def test_the_export_has_text_only_in_the_benchmark_and_splits_match_pairs(
 ) -> None:
     layers.silver.mkdir(parents=True, exist_ok=True)
     pairing_catalog.write_parquet(layers.silver / "_catalog.parquet")
+    layers.test_authors.write_text("is_published = false\nauthors = []\n", encoding="utf-8")
     run_pairing(layers.root)
     run_align(layers.root)
     run_licenses(layers.root, should_fetch=False)
@@ -299,6 +300,7 @@ def test_aligning_in_chunks_writes_the_examples_of_every_pair_and_single_in_orde
 ) -> None:
     layers.silver.mkdir(parents=True, exist_ok=True)
     pairing_catalog.write_parquet(layers.silver / "_catalog.parquet")
+    layers.test_authors.write_text("is_published = false\nauthors = []\n", encoding="utf-8")
     run_pairing(layers.root)
     monkeypatch.setattr(align, "ALIGN_CHUNK_PAIRS", 1)
     run_align(layers.root)

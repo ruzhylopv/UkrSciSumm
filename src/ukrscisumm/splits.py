@@ -7,16 +7,15 @@ import polars as pl
 from pydantic import BaseModel
 
 from ukrscisumm.pipeline import Layers
-from ukrscisumm.settings import REPOSITORY_ROOT, PairingSettings, load_settings
+from ukrscisumm.settings import PairingSettings, load_settings
 
 logger = logging.getLogger(__name__)
 
-TEST_AUTHORS_PATH = REPOSITORY_ROOT / "config" / "test_authors.toml"
 HASH_BITS = 64
 
 
 class TestAuthors(BaseModel):
-    """The frozen test split, config/test_authors.toml.
+    """The frozen test split, test_authors.toml of the data root.
 
     Attributes:
         is_published: Whether the test split has been published; from then on the hash never
@@ -30,17 +29,16 @@ class TestAuthors(BaseModel):
     authors: list[str] = []
 
 
-def load_test_authors(path: Path = TEST_AUTHORS_PATH) -> TestAuthors:
-    """Read the frozen test authors.
+def load_test_authors(path: Path) -> TestAuthors:
+    """Read the frozen test authors. A missing file is an error, so a data root without its
+    list never builds or releases splits as if nothing were frozen.
 
     Args:
-        path: TOML file with is_published and authors.
+        path: TOML file with is_published and authors, Layers.test_authors.
 
     Returns:
-        The frozen split, empty without a file.
+        The frozen split.
     """
-    if not path.exists():
-        return TestAuthors()
     with path.open("rb") as file:
         return TestAuthors.model_validate(tomllib.load(file))
 
@@ -73,7 +71,7 @@ def build_splits(
     pairs: pl.DataFrame,
     singles: pl.DataFrame,
     documents: pl.DataFrame,
-    frozen: TestAuthors | None = None,
+    frozen: TestAuthors,
 ) -> pl.DataFrame:
     """Assign every accepted pair and every single dissertation to a split by its author, so a
     candidate and a doctoral work of one author, which share text, never fall on both sides.
@@ -82,13 +80,12 @@ def build_splits(
         pairs: Pairs from build_pairs.
         singles: Single dissertations from single_dissertations, columns pair_id and dissertation.
         documents: Documents from select_documents, which know the author key.
-        frozen: The frozen test authors, read from the config when omitted.
+        frozen: The frozen test authors of the data root.
 
     Returns:
         Columns pair_id, author_key and split, one row per accepted pair and single dissertation.
     """
     settings = load_settings().pairing
-    frozen = frozen or load_test_authors()
     keys = dict(documents.select("doc_id", "author_key").iter_rows())
     units = pl.concat(
         [

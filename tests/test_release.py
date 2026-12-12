@@ -64,6 +64,7 @@ def build_root(root: Path) -> dict[str, str]:
     documents = pl.DataFrame({"doc_id": ["d-0", "d-1", "d-2"], "author_key": authors})
     assignment = build_splits(pairs, NO_SINGLES, documents, TestAuthors(authors=[frozen]))
     layers = Layers(root)
+    layers.test_authors.write_text("is_published = false\nauthors = []\n", encoding="utf-8")
     write_splits(layers, assignment)
     examples = pl.DataFrame(
         [

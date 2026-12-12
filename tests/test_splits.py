@@ -1,7 +1,10 @@
+from pathlib import Path
+
 import polars as pl
+import pytest
 
 from ukrscisumm.settings import load_settings
-from ukrscisumm.splits import TestAuthors, assign_split, build_splits
+from ukrscisumm.splits import TestAuthors, assign_split, build_splits, load_test_authors
 
 NO_SINGLES = pl.DataFrame(schema={"pair_id": pl.String, "dissertation": pl.String})
 
@@ -67,6 +70,16 @@ def test_after_publication_the_hash_moves_nobody_into_test() -> None:
     published = TestAuthors(is_published=True)
     authors = [f"автор{n}|аб" for n in range(300)]
     assert "test" not in {assign_split(author, settings, published) for author in authors}
+
+
+def test_test_authors_are_read_from_the_file_and_a_missing_file_is_refused(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "test_authors.toml"
+    with pytest.raises(FileNotFoundError):
+        load_test_authors(path)
+    path.write_text('is_published = true\nauthors = ["мічурін|ео"]\n', encoding="utf-8")
+    assert load_test_authors(path) == TestAuthors(is_published=True, authors=["мічурін|ео"])
 
 
 def test_a_single_dissertation_shares_the_split_of_its_authors_pair() -> None:

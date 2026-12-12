@@ -91,6 +91,12 @@ class Layers:
         return self.silver / "pairs"
 
     @property
+    def test_authors(self) -> Path:
+        """The frozen test authors, kept with the data instead of the repository because they
+        name real people; pairing and the dataset release read it."""
+        return self.root / "test_authors.toml"
+
+    @property
     def alignments(self) -> Path:
         """Aligned examples with their source and target text, and the aligned pair list."""
         return self.silver / "alignments"
