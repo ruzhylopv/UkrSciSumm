@@ -4,7 +4,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=288
-#SBATCH --gres=gpu:4
+#SBATCH --gres=gpu:gh200:4
 # Submit through scripts/jupiter/submit.sh, which adds --account, --time, --output and
 # --chdir. One Slurm task starts the launcher, which spawns one process per GPU.
 # Usage: train_sft.sbatch single|ddp|fsdp2 [scripts/train_sft.py options]

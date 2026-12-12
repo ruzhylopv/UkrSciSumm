@@ -160,7 +160,7 @@ exported="ALL,UKRSCISUMM_ROOT=$UKRSCISUMM_ROOT"
 command=(sbatch --parsable --account="$account" --time="$wall_time" --nodes="$nodes"
     --chdir="$UKRSCISUMM_ROOT" --output="$UKRSCISUMM_LOGS/%x-%j.out" --export="$exported")
 $is_devel && command+=(--reservation=develbooster)
-[[ -n $tasks_per_node ]] && command+=(--ntasks-per-node="$tasks_per_node")
+[[ -n $tasks_per_node ]] && command+=(--ntasks-per-node="$tasks_per_node" --gres="gpu:gh200:$tasks_per_node")
 [[ -n $job_name ]] && command+=(--job-name="$job_name")
 [[ -n $dependency ]] && command+=(--dependency="$dependency")
 command+=("scripts/jupiter/$script")

@@ -4,7 +4,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=4
 #SBATCH --cpus-per-task=72
-#SBATCH --gpus-per-task=1
+#SBATCH --gres=gpu:gh200:4
 # Submit through scripts/jupiter/submit.sh, which adds --account, --time, --output and
 # --chdir. Every task is an independent worker with one GPU and its own model replica;
 # worker i summarizes the requests whose position modulo the task count equals i.

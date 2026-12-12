@@ -4,7 +4,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=72
-#SBATCH --gpus-per-task=1
+#SBATCH --gres=gpu:gh200:1
 # Submit through scripts/jupiter/submit.sh, which adds --account, --time, --output and
 # --chdir. One task scores the merged test predictions against the dataset release:
 # ROUGE and chrF++ on the CPU, BERTScore with the staged encoder on one GPU.
