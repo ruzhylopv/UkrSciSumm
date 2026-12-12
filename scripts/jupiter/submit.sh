@@ -15,6 +15,7 @@ Profiles:
   lora-single      LoRA in one process on one GPU (with --devel and --max-steps: smoke test)
   lora-ddp         LoRA with DDP on the four GPUs of one node
   full-fsdp2       Full SFT with FSDP2 on the four GPUs of one node
+  evaluation       test split scoring (ROUGE, chrF++, BERTScore) on one GPU
 
 Options:
   --account BUDGET    Slurm budget account (required; never stored in the repository)
@@ -29,6 +30,7 @@ Options:
 Job arguments:
   inference-*  REQUESTS OUTPUT_DIR [ukrscisumm summarize options]
   lora-*/full-*  scripts/train_sft.py options, such as --config and --train-data
+  evaluation   DATASET_DIR PREDICTIONS_DIR [ukrscisumm evaluate options]
 EOF
 }
 
@@ -85,6 +87,7 @@ case $profile in
     lora-single) script=train_sft.sbatch; launcher=single; method=lora ;;
     lora-ddp) script=train_sft.sbatch; launcher=ddp; method=lora ;;
     full-fsdp2) script=train_sft.sbatch; launcher=fsdp2; method=full ;;
+    evaluation) script=evaluation.sbatch; tasks_per_node=1 ;;
     *) fail "unknown profile '$profile'; see --help" ;;
 esac
 
@@ -118,6 +121,18 @@ if [[ $script == inference.sbatch ]]; then
     preflight=(ukrscisumm summarize --input "${job_arguments[0]}"
         --output-dir "${job_arguments[1]}" --local-files-only
         --shard-count $((nodes * tasks_per_node)) --check-only "${job_arguments[@]:2}")
+elif [[ $script == evaluation.sbatch ]]; then
+    ((${#job_arguments[@]} >= 2)) ||
+        fail "evaluation needs DATASET_DIR PREDICTIONS_DIR after '--'"
+    for argument in "${job_arguments[@]:2}"; do
+        case $argument in
+            --check-only) fail "--check-only is added by the preflight only" ;;
+            --dataset* | --predictions*) fail "$argument is set by the job script" ;;
+        esac
+    done
+    preflight=(ukrscisumm evaluate --dataset "${job_arguments[0]}"
+        --predictions "${job_arguments[1]}" --local-files-only --check-only
+        "${job_arguments[@]:2}")
 else
     config_path=
     for i in "${!job_arguments[@]}"; do
