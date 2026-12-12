@@ -36,7 +36,9 @@ sacct -u "$USER" -S "$since" -X ${states[@]+"${states[@]}"} \
             for (i = 1; i <= n; i++) {
                 split(queue[i], field, "|")
                 if (field[1] == "" || field[3] != "PENDING") continue
-                start[field[1]] = (field[4] == "N/A" || field[4] == "") ? "(" field[5] ")" : field[4]
+                reason = field[5]
+                sub(/,.*/, "", reason)
+                start[field[1]] = (field[4] == "N/A" || field[4] == "") ? "(" reason ")" : field[4]
                 name[field[1]] = field[2]
                 order[++pending] = field[1]
             }
