@@ -21,10 +21,20 @@ from ukrscisumm.training.data import TrainingExample
 
 NO_SINGLES = pl.DataFrame(schema={"pair_id": pl.String, "dissertation": pl.String})
 TOKENIZER = {"model_id": "fake-tokenizer", "revision": None}
+PROMPT_VERSION = "example-uk-section-summary-v1"
 
 
 def count_words(texts: list[str]) -> list[int]:
     return [len(text.split()) for text in texts]
+
+
+def count_sequence_words(
+    sources: list[str], summaries: list[str], prompt_version: str
+) -> list[int]:
+    assert prompt_version == PROMPT_VERSION
+    return [
+        len(source.split()) + len(summary.split()) for source, summary in zip(sources, summaries)
+    ]
 
 
 def author_in(split: str, taken: set[str]) -> str:
@@ -85,8 +95,11 @@ def release(root: Path, output_dir: Path, **options: object) -> dict:
         "version": "v-test",
         "tasks": ["chapter_summary", "conclusions"],
         "max_source_tokens": 100,
+        "max_sequence_tokens": 1000,
+        "prompt_version": PROMPT_VERSION,
         "output_dir": output_dir,
         "count_tokens": count_words,
+        "count_sequence_tokens": count_sequence_words,
         "tokenizer_identity": TOKENIZER,
     } | options
     return build_dataset_release(**arguments)
@@ -167,6 +180,31 @@ def test_length_limit_applies_to_every_split_and_quantiles_use_train_only(
         "p99": 0,
         "max": 0,
     }
+
+
+def test_sequence_limit_drops_long_training_examples_but_never_test(tmp_path: Path) -> None:
+    build_root(tmp_path)
+    rewrite_gold(
+        tmp_path,
+        pl.when(pl.col("task") == "chapter_summary")
+        .then(pl.col("target_text") + " " + "підсумок " * 30)
+        .otherwise(pl.col("target_text")),
+        "target_text",
+    )
+    manifest = release(tmp_path, tmp_path / "release", max_sequence_tokens=20)
+    for split in ("train", "validation"):
+        assert manifest["counts"][split]["chapter_summary"] == {"kept": 0, "excluded": 1}
+        assert manifest["counts"][split]["conclusions"] == {"kept": 1, "excluded": 0}
+    assert manifest["counts"]["test"]["chapter_summary"] == {"kept": 1, "excluded": 0}
+    assert manifest["sequence_excluded_ids"] == {
+        "train": ["e-p-0-chapter_summary"],
+        "validation": ["e-p-1-chapter_summary"],
+        "test": [],
+    }
+    assert manifest["length_limit"]["max_sequence_tokens"] == 20
+    assert manifest["length_limit"]["prompt_version"] == PROMPT_VERSION
+    train = read_jsonl(tmp_path / "release" / TRAIN_FILE)
+    assert [row["example_id"] for row in train] == ["e-p-0-conclusions"]
 
 
 def test_gold_split_that_differs_from_splits_parquet_is_refused(tmp_path: Path) -> None:

@@ -20,6 +20,7 @@ from ukrscisumm.pipeline import Layers
 from ukrscisumm.settings import load_settings
 from ukrscisumm.splits import TEST_AUTHORS_PATH, load_test_authors
 from ukrscisumm.storage import load_json, save_json
+from ukrscisumm.summarization.prompts import section_summary_messages
 from ukrscisumm.training.artifacts import collect_code_revision, utc_timestamp
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ QUANTILES = (0.5, 0.9, 0.95, 0.99)
 MAX_REPORTED_IDS = 20
 
 TokenCounter = Callable[[list[str]], list[int]]
+SequenceCounter = Callable[[list[str], list[str], str], list[int]]
 
 
 class ReferenceRecord(BaseModel):
@@ -97,18 +99,24 @@ def compute_test_hash(requests_sha256: str, references_sha256: str) -> str:
     return hashlib.sha256(f"{requests_sha256}:{references_sha256}".encode()).hexdigest()
 
 
-def load_token_counter(
+def load_token_counters(
     model_config_path: Path, local_files_only: bool
-) -> tuple[TokenCounter, dict[str, str | None]]:
-    """Load the tokenizer of the configured model to count source and reference tokens.
+) -> tuple[TokenCounter, SequenceCounter, dict[str, str | None]]:
+    """Load the tokenizer of the configured model to count text and training sequence tokens.
+
+    A training sequence is counted as TRL counts a conversational prompt-completion example:
+    the native chat template renders the section summary prompt of a prompt version followed
+    by the summary as the assistant turn, and the rendered text is tokenized without adding
+    special tokens, since the template already holds them.
 
     Args:
         model_config_path: Model TOML such as config/lapa.toml.
         local_files_only: Whether to use only cached files.
 
     Returns:
-        A function counting tokens without special tokens for a batch of texts, and the
-        tokenizer's model id and resolved revision.
+        A function counting tokens without special tokens for a batch of texts, a function
+        counting formatted training sequence tokens for batches of sources and summaries
+        under a prompt version, and the tokenizer's model id and resolved revision.
     """
     model = load_model_config(model_config_path)
     model = replace(model, local_files_only=local_files_only or model.local_files_only)
@@ -118,10 +126,32 @@ def load_token_counter(
     def count_tokens(texts: list[str]) -> list[int]:
         return [len(ids) for ids in tokenizer(texts, add_special_tokens=False)["input_ids"]]
 
-    return count_tokens, {
-        "model_id": model.model_id,
-        "revision": checkpoint_revision(checkpoint, model),
-    }
+    def count_sequence_tokens(
+        sources: list[str], summaries: list[str], prompt_version: str
+    ) -> list[int]:
+        conversations = [
+            [
+                {"role": message.role, "content": message.content}
+                for message in section_summary_messages(source, prompt_version)
+            ]
+            + [{"role": "assistant", "content": summary}]
+            for source, summary in zip(sources, summaries, strict=True)
+        ]
+        return count_tokens(
+            [
+                processor.apply_chat_template(conversation, tokenize=False)
+                for conversation in conversations
+            ]
+        )
+
+    return (
+        count_tokens,
+        count_sequence_tokens,
+        {
+            "model_id": model.model_id,
+            "revision": checkpoint_revision(checkpoint, model),
+        },
+    )
 
 
 def refuse_ids(frame: pl.DataFrame, message: str) -> None:
@@ -243,8 +273,11 @@ def build_dataset_release(
     version: str,
     tasks: list[str],
     max_source_tokens: int,
+    max_sequence_tokens: int,
+    prompt_version: str,
     output_dir: Path,
     count_tokens: TokenCounter,
+    count_sequence_tokens: SequenceCounter,
     tokenizer_identity: dict[str, str | None],
 ) -> dict[str, object]:
     """Freeze train, validation and test files of the gold benchmark from the existing split
@@ -252,7 +285,9 @@ def build_dataset_release(
 
     Joins the gold examples of the tasks with silver/pairs/splits.parquet (written by
     ukrscisumm.splits), runs the leakage checks of assign_release_splits, drops examples whose
-    source exceeds max_source_tokens in every split alike, and writes train.jsonl and
+    source exceeds max_source_tokens in every split alike, drops train and validation examples
+    whose formatted prompt and summary exceed max_sequence_tokens, which training would
+    reject, and writes train.jsonl and
     validation.jsonl in the training dataset contract, test/requests.jsonl in the summarize
     request format, test/references.jsonl and manifest.json, each sorted by example id. The
     files are written into a temporary directory renamed at the end; an existing output
@@ -263,8 +298,12 @@ def build_dataset_release(
         version: Release version, recorded by training as dataset_version.
         tasks: Benchmark tasks to release.
         max_source_tokens: Largest source length in model tokens.
+        max_sequence_tokens: Training max_seq_length, the largest formatted prompt and
+            summary length of a train or validation example.
+        prompt_version: Training prompt version used to format train and validation examples.
         output_dir: New release directory.
         count_tokens: Token counter of the model tokenizer.
+        count_sequence_tokens: Counter of formatted training sequence tokens.
         tokenizer_identity: Model id and revision of the tokenizer.
 
     Returns:
@@ -280,9 +319,28 @@ def build_dataset_release(
     examples = examples.with_columns(
         source_tokens=pl.Series(count_tokens(examples["source_text"].to_list()), dtype=pl.Int64)
     ).sort("example_id")
-    is_kept = pl.col("source_tokens") <= max_source_tokens
+    fits_source = pl.col("source_tokens") <= max_source_tokens
+    is_training = pl.col("split") != "test"
+    candidates = examples.filter(fits_source & is_training)
+    sequences = candidates.select(
+        "example_id",
+        sequence_tokens=pl.Series(
+            count_sequence_tokens(
+                candidates["source_text"].to_list(),
+                candidates["target_text"].to_list(),
+                prompt_version,
+            ),
+            dtype=pl.Int64,
+        ),
+    )
+    examples = examples.join(sequences, on="example_id", how="left")
+    fits_sequence = pl.col("sequence_tokens").is_null() | (
+        pl.col("sequence_tokens") <= max_sequence_tokens
+    )
+    is_kept = fits_source & fits_sequence
     kept = examples.filter(is_kept)
     excluded = examples.filter(~is_kept)
+    sequence_excluded = examples.filter(fits_source & ~fits_sequence)
     staging = output_dir.with_name(f"{output_dir.name}.partial")
     shutil.rmtree(staging, ignore_errors=True)
     (staging / "test").mkdir(parents=True)
@@ -322,10 +380,19 @@ def build_dataset_release(
             "frozen_test_authors": len(test_authors.authors),
         },
         "tasks": tasks,
-        "length_limit": {"max_source_tokens": max_source_tokens, "tokenizer": tokenizer_identity},
+        "length_limit": {
+            "max_source_tokens": max_source_tokens,
+            "max_sequence_tokens": max_sequence_tokens,
+            "prompt_version": prompt_version,
+            "tokenizer": tokenizer_identity,
+        },
         "counts": count_examples(kept, excluded, tasks),
         "excluded_ids": {
             split: excluded.filter(pl.col("split") == split)["example_id"].to_list()
+            for split in SPLITS
+        },
+        "sequence_excluded_ids": {
+            split: sequence_excluded.filter(pl.col("split") == split)["example_id"].to_list()
             for split in SPLITS
         },
         "train_reference_tokens": reference_length_quantiles(
@@ -337,11 +404,13 @@ def build_dataset_release(
     save_json(staging / MANIFEST_FILE, manifest)
     staging.rename(output_dir)
     logger.info(
-        "release %s: %s kept, %d excluded over %d source tokens",
+        "release %s: %s kept, %d excluded over %d source tokens, %d over %d sequence tokens",
         version,
         dict(kept.group_by("split").len().iter_rows()),
-        excluded.height,
+        excluded.height - sequence_excluded.height,
         max_source_tokens,
+        sequence_excluded.height,
+        max_sequence_tokens,
     )
     return manifest
 

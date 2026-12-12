@@ -14,7 +14,9 @@ uv sync --locked --extra evaluation
 ```
 
 Cut a release from the existing split assignment (`silver/pairs/splits.parquet`). The
-source length limit is counted with the Lapa tokenizer from local files:
+source length limit is counted with the Lapa tokenizer from local files; train and validation
+examples whose formatted prompt and summary exceed `max_seq_length` of `--training-config`
+(default `config/lora.toml`) are dropped as well:
 
 ```bash
 uv run --no-sync ukrscisumm dataset-release --root <data root> --version <version> \

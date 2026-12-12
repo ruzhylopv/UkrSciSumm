@@ -36,7 +36,7 @@ from ukrscisumm.matching import run_pairing
 from ukrscisumm.meta import run_meta
 from ukrscisumm.pipeline import Layers, configure_logging
 from ukrscisumm.prefilter import run_prefilter
-from ukrscisumm.release import build_dataset_release, load_token_counter
+from ukrscisumm.release import build_dataset_release, load_token_counters
 from ukrscisumm.repositories import filter_repositories
 from ukrscisumm.settings import DATA_ROOT, REPOSITORY_ROOT, load_settings
 from ukrscisumm.structure import run_structure
@@ -45,6 +45,7 @@ from ukrscisumm.summarization import load_summarization_config
 from ukrscisumm.summarization.prompts import section_summary_template
 from ukrscisumm.texts import run_texts
 from ukrscisumm.training.artifacts import describe_training_run
+from ukrscisumm.training.config import load_training_config
 
 app = typer.Typer(
     help="UkrSciSumm data pipeline: DSpace -> bronze -> silver -> gold.", no_args_is_help=True
@@ -484,19 +485,33 @@ def dataset_release(
         Path, typer.Option(help="Model TOML whose tokenizer counts tokens.")
     ] = CONFIG
     / "lapa.toml",
+    training_config: Annotated[
+        Path,
+        typer.Option(
+            help="Training TOML whose max_seq_length and prompt_version bound train and "
+            "validation examples."
+        ),
+    ] = CONFIG
+    / "lora.toml",
     local_files_only: Annotated[bool, typer.Option(help="Load only the cached tokenizer.")] = False,
     root: RootOption = DATA_ROOT,
 ) -> None:
     """Freeze train, validation and test files of the gold benchmark from the split assignment
     in silver/pairs/splits.parquet, with leakage checks and a manifest."""
-    count_tokens, tokenizer_identity = load_token_counter(model_config, local_files_only)
+    training = load_training_config(training_config).training
+    count_tokens, count_sequence_tokens, tokenizer_identity = load_token_counters(
+        model_config, local_files_only
+    )
     manifest = build_dataset_release(
         root,
         version,
         task or list(TASKS),
         max_source_tokens,
+        training.max_seq_length,
+        training.prompt_version,
         output_dir,
         count_tokens,
+        count_sequence_tokens,
         tokenizer_identity,
     )
     shown = ("version", "split_settings", "counts", "train_reference_tokens", "test_hash")

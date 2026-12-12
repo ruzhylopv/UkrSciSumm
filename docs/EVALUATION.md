@@ -166,9 +166,15 @@ uv run ukrscisumm dataset-release --root <data root> --version <version> \
   `config/lapa.toml` from local files only. The same `--max-source-tokens` applies to all
   three splits, so test inputs stay within the range the trained models saw. Excluded
   examples are counted per split and task. Whole dissertations (`annotation`) are
-  expected to exceed any useful limit; the counts show how many. Training still checks the
-  full sequence (prompt, source and summary) against `max_seq_length`; run
-  `train_sft.py --check-only` on the release before training.
+  expected to exceed any useful limit; the counts show how many. Train and validation
+  examples are also dropped when their full training sequence exceeds `max_seq_length` of
+  the training TOML (`--training-config`, default `config/lora.toml`), counted as TRL
+  counts it: the chat template renders the training prompt `prompt_version` followed by the
+  summary as the assistant turn, tokenized without added special tokens. Training rejects
+  such examples instead of skipping them, so a source within the limit with a long summary
+  would stop the run. Test examples are selected by source length only, never by their
+  reference. Training still checks every sequence; run `train_sft.py --check-only` on the
+  release before training.
 - **Files**, each sorted by `example_id` (line order fixes inference sharding):
 
 | File                    | Split      | Content                                                                                                                                    |
@@ -182,8 +188,9 @@ uv run ukrscisumm dataset-release --root <data root> --version <version> \
 - **Manifest.** `version`, creation time, code revision; digests of
   `gold/benchmark/manifest.json`, `silver/pairs/splits.parquet` and
   `config/test_authors.toml`; `split_seed`, `train_share`, `validation_share` and
-  `is_published`; tasks; the length limit with tokenizer id and revision; counts kept and
-  excluded per split and task, with excluded ids; quantiles (50, 90, 95, 99 %) and maximum of
+  `is_published`; tasks; the length limits (`max_source_tokens`, `max_sequence_tokens`,
+  `prompt_version`) with tokenizer id and revision; counts kept and excluded per split and
+  task, with excluded ids and, separately, the ids excluded by the sequence limit; quantiles (50, 90, 95, 99 %) and maximum of
   reference token lengths per task **of the train split**; SHA-256 of every file; and
   `test_hash`, the SHA-256 of the two test file digests.
 - **Frozen.** The command refuses an existing output directory; any change needs a new
