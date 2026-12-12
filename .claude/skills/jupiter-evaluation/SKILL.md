@@ -137,12 +137,12 @@ login node and prints the `sbatch` command. Show it with account, profile and wa
 ask for approval, then add `--submit`.
 
 ```bash
-scripts/jupiter/submit.sh evaluation --devel --account <budget> --job-name score-<version>-base -- \
+scripts/jupiter/submit.sh evaluation --account <budget> --time 00:30:00 --job-name score-<version>-base -- \
   "$UKRSCISUMM_WORK/data/<version>" "$UKRSCISUMM_RUNS/test-<version>-base"
 ```
 
 The job writes `$UKRSCISUMM_RUNS/test-<version>-base/evaluation/`. For large test sets
-use `--time <HH:MM:SS>` without `--devel`, sized from a measured devel run (runtime in
+use a longer `--time <HH:MM:SS>`, sized from a measured run (runtime in
 `evaluation.json`), never from a guess. Score the baseline as soon as its predictions
 exist; trained models follow after training.
 

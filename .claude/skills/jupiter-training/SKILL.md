@@ -94,7 +94,7 @@ with `--submit`.
 LoRA smoke test on one GPU (development reservation):
 
 ```bash
-scripts/jupiter/submit.sh lora-single --devel --account <budget> --job-name lora-smoke -- \
+scripts/jupiter/submit.sh lora-single --account <budget> --time 00:30:00 --job-name lora-smoke -- \
   --config config/lora.toml --train-data "$UKRSCISUMM_WORK/data/<train>.jsonl" \
   --eval-data "$UKRSCISUMM_WORK/data/<validation>.jsonl" \
   --output-dir "$UKRSCISUMM_RUNS/<lora-smoke>" --max-steps 2
@@ -110,7 +110,7 @@ scripts/jupiter/submit.sh lora-ddp --account <budget> --time <HH:MM:SS> --job-na
 ```
 
 Full SFT with FSDP2 on four GPUs: same arguments with `full-fsdp2` and
-`--config config/full_sft.toml`. Run it first with `--devel --max-steps 2` and a smoke
+`--config config/full_sft.toml`. Run it first with `--time 00:30:00 --max-steps 2` and a smoke
 output directory, then the production job with a measured `--time`.
 
 DDP changes the effective batch size (per-device batch times accumulation times four);

@@ -175,7 +175,7 @@ Every other locked package is still checked. `submit.sh` adds
 01. Preflight and print, which costs nothing:
 
     ```bash
-    scripts/jupiter/submit.sh inference-smoke --account <budget> -- \
+    scripts/jupiter/submit.sh inference-smoke --account <budget> --time 00:30:00 -- \
       "$UKRSCISUMM_WORK/data/smoke.jsonl" "$UKRSCISUMM_RUNS/inference-smoke" \
       --revision <commit>
     ```
@@ -245,9 +245,9 @@ Not executed yet. Run in order and keep the outputs in `.artifacts/jupiter-valid
     `require_gpu_count` passing, `cuda:0` and `torch.bfloat16` in the runtime record,
     finite elapsed times, and `summaries.report.json` with no failures.
 06. Training preflights for `config/lora.toml` and `config/full_sft.toml`.
-07. Approved `lora-single --devel` with `--max-steps 2` and a separate `--output-dir`:
+07. Approved `lora-single --time 00:30:00` with `--max-steps 2` and a separate `--output-dir`:
     finite loss, `run.json` with `environment.scheduler`, peak memory.
-08. Approved `full-fsdp2 --devel` with `--max-steps 2`, `save_steps = 1` in a copied
+08. Approved `full-fsdp2 --time 00:30:00` with `--max-steps 2`, `save_steps = 1` in a copied
     configuration and its own output directory: four ranks, checkpoint written with
     `optimizer_0/.metadata`, `ukrscisumm checkpoints` reports it complete, then a resume job
     with `--resume-from-checkpoint latest`.

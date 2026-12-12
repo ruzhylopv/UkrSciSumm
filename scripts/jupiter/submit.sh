@@ -10,7 +10,7 @@ Nothing is submitted without --submit; submitting allocates billed GPU nodes, so
 explicit approval first. Relative paths are resolved against the repository root.
 
 Profiles:
-  inference-smoke  one worker on one GPU, develbooster reservation
+  inference-smoke  one worker on one GPU
   inference-batch  four workers per node, one GPU each, booster partition
   lora-single      LoRA in one process on one GPU (with --devel and --max-steps: smoke test)
   lora-ddp         LoRA with DDP on the four GPUs of one node
@@ -20,7 +20,8 @@ Profiles:
 Options:
   --account BUDGET    Slurm budget account (required; never stored in the repository)
   --time HH:MM:SS     wall time (required unless --devel, which defaults to 00:30:00)
-  --devel             use the develbooster reservation (at most 4 nodes and 02:00:00)
+  --devel             use the develbooster reservation (at most 4 nodes and 02:00:00); its
+                      nodes are often unavailable, so the booster partition is the default
   --nodes N           nodes for inference-batch (training uses exactly one node)
   --job-name NAME     Slurm job name, also the log file prefix
   --dependency SPEC   afterok:JOBID or afterany:JOBID, for example a resume chain
@@ -82,7 +83,7 @@ tasks_per_node=
 launcher=
 method=
 case $profile in
-    inference-smoke) script=inference.sbatch; tasks_per_node=1; is_devel=true ;;
+    inference-smoke) script=inference.sbatch; tasks_per_node=1 ;;
     inference-batch) script=inference.sbatch; tasks_per_node=4 ;;
     lora-single) script=train_sft.sbatch; launcher=single; method=lora ;;
     lora-ddp) script=train_sft.sbatch; launcher=ddp; method=lora ;;

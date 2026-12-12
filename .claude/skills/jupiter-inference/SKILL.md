@@ -49,15 +49,15 @@ Run `${CLAUDE_SKILL_DIR}/scripts/context.sh`. It is read-only and reports one of
 
 Ask for anything missing; never guess the account.
 
-| Parameter  | Notes                                                                                          |
-| ---------- | ---------------------------------------------------------------------------------------------- |
-| `<budget>` | Slurm account; `jutil user projects` / `jutil user cpuquota` show options                      |
-| requests   | prepared JSONL under `$UKRSCISUMM_WORK/data` (format in io-formats.md)                         |
-| output dir | new directory under `$UKRSCISUMM_RUNS`, or the old one with `--resume`                         |
-| model      | base (default `config/lapa.toml`), `--adapter-path <run>/adapter`, or `--model-id <run>/model` |
-| `<commit>` | checkpoint revision printed by `stage_model.sh`; pass `--revision <commit>`                    |
-| task       | scientific (default, `--strategy direct\|hierarchical\|auto`) or `--prompt-version <version>`  |
-| size       | smoke (1 GPU, develbooster) first; batch with `--nodes N` and `--time HH:MM:SS` (at most 12 h) |
+| Parameter  | Notes                                                                                                        |
+| ---------- | ------------------------------------------------------------------------------------------------------------ |
+| `<budget>` | Slurm account; `jutil user projects` / `jutil user cpuquota` show options                                    |
+| requests   | prepared JSONL under `$UKRSCISUMM_WORK/data` (format in io-formats.md)                                       |
+| output dir | new directory under `$UKRSCISUMM_RUNS`, or the old one with `--resume`                                       |
+| model      | base (default `config/lapa.toml`), `--adapter-path <run>/adapter`, or `--model-id <run>/model`               |
+| `<commit>` | checkpoint revision printed by `stage_model.sh`; pass `--revision <commit>`                                  |
+| task       | scientific (default, `--strategy direct\|hierarchical\|auto`) or `--prompt-version <version>`                |
+| size       | smoke (1 GPU, booster, `--time 00:30:00`) first; batch with `--nodes N` and `--time HH:MM:SS` (at most 12 h) |
 
 Relative paths are resolved against the repository root on the cluster. Prefer
 `$UKRSCISUMM_WORK/...` and `$UKRSCISUMM_RUNS/...` in commands.
@@ -94,10 +94,11 @@ checkpoint staged at the base revision recorded in the adapter's `run.json`.
 prints the `sbatch` command; that is always safe. Show the command, the profile, nodes,
 wall time and account to the user and ask for approval; only then add `--submit`.
 
-Smoke test (one GPU, develbooster, 00:30:00 default):
+Smoke test (one GPU on the booster partition; `--devel` would use the develbooster
+reservation, whose nodes were unavailable on 2026-12-12 while booster nodes were free):
 
 ```bash
-scripts/jupiter/submit.sh inference-smoke --account <budget> -- \
+scripts/jupiter/submit.sh inference-smoke --account <budget> --time 00:30:00 -- \
   "$UKRSCISUMM_WORK/data/<smoke>.jsonl" "$UKRSCISUMM_RUNS/<smoke-run>" --revision <commit>
 ```
 

@@ -366,7 +366,7 @@ defaults.
 
 ### JUPITER job
 
-- Profile `evaluation` in `submit.sh`: one task, one GPU, 72 CPUs, `--devel` allowed.
+- Profile `evaluation` in `submit.sh`: one task, one GPU, 72 CPUs, booster partition.
   Job arguments: `DATASET_DIR PREDICTIONS_DIR [evaluate options]`. The preflight runs
   `evaluate --check-only --local-files-only` on the login node.
 - `scripts/jupiter/evaluation.sbatch` calls `configure_job_environment`,
