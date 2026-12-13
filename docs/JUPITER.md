@@ -170,7 +170,7 @@ installed package as mismatched after every reinstall (checked on JUPITER 2026-1
 Every other locked package is still checked. `submit.sh` adds
 `--account`, `--time`, `--output`, `--chdir`, and, for development, the reservation.
 
-## Training shortcuts
+## Training and evaluation shortcuts
 
 After `source scripts/jupiter/login.sh <project>`, `make` fills in the paths, the budget
 and the job arguments, runs the preflight, and submits:
@@ -180,6 +180,7 @@ make train-smoke METHOD=full        # 4 steps on the 8 longest training examples
 make watch                          # follow the log of your newest job
 make runs                           # status, examples seen, losses, peak memory, hours
 make train METHOD=full STEPS=512    # the same line again resumes an interrupted run
+make evaluate RUN=<run>             # summaries of the test split, then their scores
 make hf-login                       # once, before the first upload
 make push RUN=<run> REPO=<user>/<name> CHECKPOINTS=512
 ```
@@ -196,6 +197,11 @@ root of a Hugging Face repository, created private, and the listed LoRA checkpoi
 `checkpoint-<step>/`, without optimizer state or `run.json`. It runs on a login node, because
 compute nodes have no internet, and works while the job is still training. Details: `scripts/jupiter/train.sh` and
 `push.sh`.
+
+`make evaluate` queues the summaries and, after them, the scores, with the prompt and output
+limit of the baseline. `RUN` is a training run or `base`; `CHECKPOINT=<step>` selects a LoRA
+checkpoint. While the model is still training, the jobs wait for it to succeed. Run the same
+line again after a failure: interrupted summaries resume and finished ones are only scored.
 
 ## Submission workflow
 

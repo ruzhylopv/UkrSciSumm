@@ -42,6 +42,17 @@ values, module names, accounts or Slurm options; never score validation or train
 give test files to training. Source, reference and summary texts are copyrighted: never
 copy them into `.artifacts/`, the conversation or a tracked file; quote ids instead.
 
+## Short commands
+
+Give the user these `make` lines instead of the `submit.sh` calls of steps 5 to 7, which
+they wrap (`scripts/jupiter/evaluate.sh`). `make evaluate` submits directly:
+run it yourself only with `DRY_RUN=1` unless the user approved the allocation.
+
+```bash
+make evaluate RUN=base
+make evaluate RUN=<training run>    # waits for a training job that is queued or running
+```
+
 ## Step 1: find out where you are
 
 Run `${CLAUDE_SKILL_DIR}/scripts/context.sh` (read-only). It reports `mode` (`local`,

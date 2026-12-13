@@ -9,7 +9,7 @@ from ukrscisumm.settings import REPOSITORY_ROOT
 FAKE_COMMANDS = {
     "uv": 'echo "uv $*" >> "$CALLS"',
     "sbatch": 'echo "sbatch $*" >> "$CALLS"; echo 4242',
-    "squeue": 'echo "$ACTIVE_JOB"',
+    "squeue": '[[ -z $ACTIVE_NAME || "$*" == *" -n $ACTIVE_NAME "* ]] && echo "$ACTIVE_JOB"; true',
 }
 
 
@@ -31,6 +31,7 @@ def cluster(tmp_path: Path) -> dict[str, str]:
         "UKRSCISUMM_ACCOUNT": "budget",
         "CALLS": str(tmp_path / "calls"),
         "ACTIVE_JOB": "",
+        "ACTIVE_NAME": "",
     }
 
 
@@ -167,3 +168,55 @@ def test_push_refuses_unsaved_checkpoints_and_full_sft_checkpoints(
     (run / "checkpoint-512" / "adapter_config.json").unlink()
     assert "not a LoRA checkpoint" in run_make(cluster, *arguments, "CHECKPOINTS=512").stderr
     assert read_calls(cluster, "uv") == []
+
+
+def test_evaluate_waits_for_training_and_chains_the_scores(cluster: dict[str, str]) -> None:
+    run = "full-chapter-summary-v1-512steps"
+    active = cluster | {"ACTIVE_JOB": "77", "ACTIVE_NAME": run}
+    result = run_make(active, "evaluate", f"RUN={run}")
+    assert result.returncode == 0, result.stderr
+    assert read_calls(cluster, "uv") == []
+    summaries, scores = read_calls(cluster, "sbatch")
+    runs = Path(cluster["UKRSCISUMM_WORK"]) / "runs"
+    assert "--dependency=afterok:77" in summaries
+    assert f"--model-id {runs}/{run}/model" in summaries
+    assert "--prompt-version example-uk-section-summary-v1 --max-new-tokens 8192" in summaries
+    assert "--dependency=afterok:4242" in scores
+    assert scores.endswith(f"chapter-summary-v1 {runs}/test-chapter-summary-v1-{run}")
+
+
+def test_evaluate_uses_a_saved_checkpoint_without_waiting(cluster: dict[str, str]) -> None:
+    run = write_lora_run(cluster, "running")
+    run_make(cluster, "evaluate", "RUN=lora-run", "CHECKPOINT=512")
+    summaries = read_calls(cluster, "sbatch")[0]
+    assert f"--adapter-path {run}/checkpoint-512" in summaries
+    assert "--dependency" not in summaries
+    assert "--check-only" in read_calls(cluster, "uv")[0]
+
+
+def test_evaluate_only_scores_complete_summaries_and_resumes_others(
+    cluster: dict[str, str],
+) -> None:
+    predictions = Path(cluster["UKRSCISUMM_WORK"]) / "runs" / "test-chapter-summary-v1-base"
+    predictions.mkdir(parents=True)
+    (predictions / "summaries.shard-00-of-04.jsonl").touch()
+    report = predictions / "summaries.report.json"
+    report.write_text('{\n  "failed": 2,\n  "missing": 0,\n}')
+    run_make(cluster, "evaluate", "RUN=base")
+    assert read_calls(cluster, "sbatch")[0].endswith("--resume")
+    assert len(read_calls(cluster, "sbatch")) == 2
+
+    Path(cluster["CALLS"]).unlink()
+    report.write_text('{\n  "failed": 0,\n  "missing": 0,\n}')
+    run_make(cluster, "evaluate", "RUN=base")
+    [scores] = read_calls(cluster, "sbatch")
+    assert "evaluation.sbatch" in scores
+    assert "--dependency" not in scores
+
+
+def test_evaluate_refuses_unknown_models_and_queued_evaluations(cluster: dict[str, str]) -> None:
+    missing = run_make(cluster, "evaluate", "RUN=lora-typo")
+    assert "no training job named lora-typo" in missing.stderr
+    active = cluster | {"ACTIVE_JOB": "78", "ACTIVE_NAME": "test-chapter-summary-v1-base"}
+    assert "job 78" in run_make(active, "evaluate", "RUN=base").stderr
+    assert read_calls(cluster, "sbatch") == []

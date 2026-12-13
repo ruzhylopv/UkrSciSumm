@@ -1,4 +1,4 @@
-.PHONY: setup test train train-smoke runs push hf-login watch jobs jobs-watch
+.PHONY: setup test train train-smoke runs evaluate push hf-login watch jobs jobs-watch
 
 setup:
 	uv python install
@@ -24,6 +24,16 @@ train train-smoke:
 runs:
 	@bash -c 'source scripts/jupiter/environment.sh && \
 		uv run --locked --offline --no-sync ukrscisumm training-runs "$$UKRSCISUMM_RUNS"'
+
+# Summarize the test split with a model, then score it: two jobs. Works while the model is
+# still training (the jobs wait for it), and the same line again continues where it stopped.
+#   make evaluate RUN=base                                # the original model
+#   make evaluate RUN=full-chapter-summary-v1-512steps    # a run from make runs or make jobs
+#   make evaluate RUN=lora-chapter-summary-v1-1024steps CHECKPOINT=512
+# Optional: TIME=08:00:00, DRY_RUN=1, RELEASE, METHOD, ACCOUNT.
+evaluate:
+	@CHECKPOINT=$(CHECKPOINT) TIME=$(TIME) RELEASE=$(RELEASE) METHOD=$(METHOD) \
+		ACCOUNT=$(ACCOUNT) DRY_RUN=$(DRY_RUN) bash scripts/jupiter/evaluate.sh $(RUN)
 
 # Upload a run's final model, and LoRA checkpoints by step, to a private Hugging Face repository.
 #   make hf-login                                                       # once
