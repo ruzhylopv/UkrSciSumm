@@ -34,6 +34,7 @@ REFERENCES_FILE = "test/references.jsonl"
 MANIFEST_FILE = "manifest.json"
 QUANTILES = (0.5, 0.9, 0.95, 0.99)
 MAX_REPORTED_IDS = 20
+TOKEN_BATCH_SIZE = 64
 
 TokenCounter = Callable[[list[str]], list[int]]
 SequenceCounter = Callable[[list[str], list[str], str], list[int]]
@@ -413,6 +414,49 @@ def build_dataset_release(
         max_sequence_tokens,
     )
     return manifest
+
+
+def write_longest_examples(
+    release_dir: Path,
+    output_dir: Path,
+    prompt_version: str,
+    count_sequence_tokens: SequenceCounter,
+    train_count: int,
+    validation_count: int,
+) -> dict[str, dict[str, int]]:
+    """Copy the train and validation examples with the most training sequence tokens, the
+    worst case for GPU memory, into files of the same names for a training smoke test.
+
+    Args:
+        release_dir: Dataset release directory.
+        output_dir: Destination directory, created if needed.
+        prompt_version: Training prompt version used to format examples.
+        count_sequence_tokens: Counter of formatted training sequence tokens.
+        train_count: Number of train examples.
+        validation_count: Number of validation examples.
+
+    Returns:
+        Per file name the sequence tokens of every copied example id, longest first.
+    """
+    output_dir.mkdir(parents=True, exist_ok=True)
+    selected = {}
+    for name, count in ((TRAIN_FILE, train_count), (VALIDATION_FILE, validation_count)):
+        examples = pl.read_ndjson(release_dir / name)
+        tokens = [
+            length
+            for batch in examples.iter_slices(TOKEN_BATCH_SIZE)
+            for length in count_sequence_tokens(
+                batch["source"].to_list(), batch["summary"].to_list(), prompt_version
+            )
+        ]
+        longest = (
+            examples.with_columns(sequence_tokens=pl.Series(tokens, dtype=pl.Int64))
+            .sort("sequence_tokens", "example_id", descending=[True, False])
+            .head(count)
+        )
+        longest.drop("sequence_tokens").write_ndjson(output_dir / name)
+        selected[name] = dict(longest.select("example_id", "sequence_tokens").iter_rows())
+    return selected
 
 
 def load_test_split(release_dir: Path) -> EvaluationSplit:

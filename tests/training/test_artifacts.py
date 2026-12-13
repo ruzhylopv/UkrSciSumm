@@ -10,6 +10,7 @@ from ukrscisumm.training.artifacts import (
     find_latest_complete_checkpoint,
     find_missing_resume_state,
     list_checkpoints,
+    summarize_training_runs,
     write_json,
 )
 from ukrscisumm.training.trainer import resolve_resume_checkpoint
@@ -128,3 +129,38 @@ def test_scheduler_environment_records_allocation_without_secrets(
     assert environment["SLURM_JOB_RESERVATION"] is None
     assert "HF_TOKEN" not in environment
     assert "secret-value" not in json.dumps(environment)
+
+
+def test_training_runs_are_compared_by_examples_seen_and_compute(tmp_path: Path) -> None:
+    """Tabulate completed and running runs in creation order and skip inference manifests."""
+    completed: dict[str, object] = {
+        "created_at": "2026-12-12T10:00:00+00:00",
+        "method": "lora",
+        "status": "completed",
+        "global_step": 100,
+        "batch": {"effective_batch_size": 32},
+        "configuration": {"training": {"learning_rate": 0.0002}},
+        "metrics": {"train_loss": 1.5, "eval_loss": 1.4},
+        "compute": {
+            "train_runtime_seconds": 7200.0,
+            "peak_memory_allocated_bytes": [50_000_000_000, 60_000_000_000],
+        },
+    }
+    running: dict[str, object] = {
+        "created_at": "2026-12-13T10:00:00+00:00",
+        "method": "full",
+        "status": "running",
+        "batch": {"effective_batch_size": 8},
+        "configuration": {"training": {"learning_rate": 0.00001}},
+    }
+    inference: dict[str, object] = {"status": "completed"}
+    for name, run in (("b", completed), ("a", running), ("other", inference)):
+        (tmp_path / name).mkdir()
+        write_json(tmp_path / name / "run.json", run)
+    table = summarize_training_runs(tmp_path)
+    assert table["run"].to_list() == ["b", "a"]
+    assert table.row(0, named=True) | {"examples": 3200, "peak_gb": 60.0, "hours": 2.0} == (
+        table.row(0, named=True)
+    )
+    assert table.row(1, named=True)["examples"] is None
+    assert summarize_training_runs(tmp_path / "missing").is_empty()

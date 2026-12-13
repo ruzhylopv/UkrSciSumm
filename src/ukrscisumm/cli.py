@@ -3,6 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Annotated
 
+import polars as pl
 import typer
 
 from ukrscisumm.align import run_align
@@ -36,7 +37,11 @@ from ukrscisumm.matching import run_pairing
 from ukrscisumm.meta import run_meta
 from ukrscisumm.pipeline import Layers, configure_logging
 from ukrscisumm.prefilter import run_prefilter
-from ukrscisumm.release import build_dataset_release, load_token_counters
+from ukrscisumm.release import (
+    build_dataset_release,
+    load_token_counters,
+    write_longest_examples,
+)
 from ukrscisumm.repositories import filter_repositories
 from ukrscisumm.settings import DATA_ROOT, REPOSITORY_ROOT, load_settings
 from ukrscisumm.structure import run_structure
@@ -44,7 +49,7 @@ from ukrscisumm.subset import draw_subset, materialize_subset, write_subset_mani
 from ukrscisumm.summarization import load_summarization_config
 from ukrscisumm.summarization.prompts import section_summary_template
 from ukrscisumm.texts import run_texts
-from ukrscisumm.training.artifacts import describe_training_run
+from ukrscisumm.training.artifacts import describe_training_run, summarize_training_runs
 from ukrscisumm.training.config import load_training_config
 
 app = typer.Typer(
@@ -466,6 +471,52 @@ def checkpoints(
     """Report the status, final artifacts and checkpoint completeness of a training run, with
     the newest complete checkpoint to resume from."""
     typer.echo(json.dumps(describe_training_run(output_dir), ensure_ascii=False, indent=2))
+
+
+@app.command("training-runs")
+def training_runs(
+    runs_dir: Annotated[Path, typer.Argument(help="Directory holding training run directories.")],
+) -> None:
+    """Tabulate training runs: status, steps, examples seen, losses, peak GPU memory, hours."""
+    with pl.Config(
+        tbl_rows=-1,
+        tbl_cols=-1,
+        tbl_width_chars=200,
+        fmt_str_lengths=60,
+        tbl_hide_column_data_types=True,
+    ):
+        typer.echo(summarize_training_runs(runs_dir))
+
+
+@app.command("longest-examples")
+def longest_examples(
+    release_dir: Annotated[Path, typer.Argument(help="Dataset release directory.")],
+    output_dir: Annotated[Path, typer.Option(help="Destination of the two split files.")],
+    train_count: Annotated[int, typer.Option(min=1, help="Number of train examples.")] = 8,
+    validation_count: Annotated[
+        int, typer.Option(min=1, help="Number of validation examples.")
+    ] = 4,
+    model_config: Annotated[
+        Path, typer.Option(help="Model TOML whose tokenizer counts tokens.")
+    ] = CONFIG
+    / "lapa.toml",
+    training_config: Annotated[
+        Path, typer.Option(help="Training TOML whose prompt_version formats examples.")
+    ] = CONFIG
+    / "full_sft.toml",
+    local_files_only: Annotated[bool, typer.Option(help="Load only the cached tokenizer.")] = False,
+) -> None:
+    """Copy the longest train and validation examples of a release for a training smoke test."""
+    count_sequence_tokens = load_token_counters(model_config, local_files_only)[1]
+    selected = write_longest_examples(
+        release_dir,
+        output_dir,
+        load_training_config(training_config).training.prompt_version,
+        count_sequence_tokens,
+        train_count,
+        validation_count,
+    )
+    typer.echo(json.dumps(selected, indent=2))
 
 
 @app.command("dataset-release")

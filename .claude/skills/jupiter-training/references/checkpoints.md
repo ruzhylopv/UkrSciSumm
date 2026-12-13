@@ -58,7 +58,8 @@ Resume requirements:
 
 ## Rotation and deletion
 
-`save_total_limit` (2 for LoRA, 1 for Full SFT) makes Transformers delete older
+LoRA keeps every checkpoint: `save_steps = 64` hits the end of each 512-step epoch of
+chapter-summary-v1 at batch 8. For Full SFT `save_total_limit = 1` makes Transformers delete older
 checkpoints, sorted by modification time, after each successful save; an incomplete
 checkpoint left by an interrupted save is removed or overwritten by later saves of the
 resumed run. That is library behaviour driven by the scientific configuration. The

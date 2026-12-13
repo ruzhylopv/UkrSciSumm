@@ -86,6 +86,20 @@ directory and the resume target without any model.
 
 ## Step 4: preflight and submit
 
+Give the user the short `make` lines, not `submit.sh` calls, unless a run needs options
+they lack. After `source scripts/jupiter/login.sh <project>`:
+
+```bash
+make train-smoke METHOD=full        # or lora: 4 steps on the 8 longest examples
+make watch                          # newest job, or JOB=<jobid>
+make runs                           # compare runs by examples seen, loss, memory, hours
+make train METHOD=full STEPS=<n>    # the same line again resumes an interrupted run
+make push RUN=<run> REPO=<user>/<name> CHECKPOINTS=<step>   # Hugging Face, approval needed
+```
+
+These targets submit directly, so run them yourself only with `DRY_RUN=1` unless the user
+approved the allocation. They call `scripts/jupiter/train.sh`, which wraps `submit.sh`:
+
 `submit.sh` without `--submit` checks that the profile matches `method` in the
 configuration, runs `train_sft.py --check-only` on the login node and prints the `sbatch`
 command. Show it with the profile, wall time and account, ask for approval, then rerun

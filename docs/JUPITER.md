@@ -170,7 +170,35 @@ installed package as mismatched after every reinstall (checked on JUPITER 2026-1
 Every other locked package is still checked. `submit.sh` adds
 `--account`, `--time`, `--output`, `--chdir`, and, for development, the reservation.
 
+## Training shortcuts
+
+After `source scripts/jupiter/login.sh <project>`, `make` fills in the paths, the budget
+and the job arguments, runs the preflight, and submits:
+
+```bash
+make train-smoke METHOD=full        # 4 steps on the 8 longest training examples
+make watch                          # follow the log of your newest job
+make runs                           # status, examples seen, losses, peak memory, hours
+make train METHOD=full STEPS=512    # the same line again resumes an interrupted run
+make hf-login                       # once, before the first upload
+make push RUN=<run> REPO=<user>/<name> CHECKPOINTS=512
+```
+
+`METHOD` is `full` (FSDP2) or `lora` (DDP), both on one node with four GPUs. `DRY_RUN=1`
+prints the `sbatch` command without submitting. `STEPS` defaults to `max_steps` of the
+configuration and `TIME` to 12:00:00 (01:00:00 for the smoke test); `RELEASE`, `NAME` and
+`ACCOUNT` are optional. The budget is `UKRSCISUMM_ACCOUNT`, which `login.sh` sets to the
+project unless it is exported already. The run directory is
+`$UKRSCISUMM_RUNS/<method>-<release>-<steps>steps`, and a second job for a run that is
+still queued or running is refused. `make push` uploads the final artifact to the
+root of a Hugging Face repository, created private, and the listed LoRA checkpoints to
+`checkpoint-<step>/`, without optimizer state or `run.json`. It runs on a login node, because
+compute nodes have no internet, and works while the job is still training. Details: `scripts/jupiter/train.sh` and
+`push.sh`.
+
 ## Submission workflow
+
+The steps behind the shortcuts, also used for inference and evaluation:
 
 01. Preflight and print, which costs nothing:
 

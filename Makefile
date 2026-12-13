@@ -1,4 +1,4 @@
-.PHONY: setup test jobs jobs-watch
+.PHONY: setup test train train-smoke runs push hf-login watch jobs jobs-watch
 
 setup:
 	uv python install
@@ -8,7 +8,37 @@ setup:
 test:
 	uv run --locked pytest
 
-# JUPITER: your jobs since today (SINCE=YYYY-MM-DD[THH:MM]; ACTIVE=1 hides finished ones), with
+# ---- JUPITER login node, after: source scripts/jupiter/login.sh <project> ----
+
+# Fine-tune on one node with four GPUs; the same line again resumes an interrupted run.
+#   make train-smoke METHOD=full            # first: 4 steps on the longest examples
+#   make train METHOD=full STEPS=400        # STEPS defaults to max_steps of the config
+#   make train METHOD=full DRY_RUN=1        # only check the inputs, submit nothing
+# METHOD is full or lora. Optional: TIME=12:00:00, RELEASE, NAME, ACCOUNT.
+train train-smoke:
+	@STEPS=$(STEPS) TIME=$(TIME) RELEASE=$(RELEASE) NAME=$(NAME) ACCOUNT=$(ACCOUNT) \
+		DRY_RUN=$(DRY_RUN) bash scripts/jupiter/train.sh $(if $(filter train,$@),run,smoke) $(METHOD)
+
+# Table of your training runs: status, steps, examples seen, losses, peak memory, hours.
+runs:
+	@bash -c 'source scripts/jupiter/environment.sh && \
+		uv run --locked --offline --no-sync ukrscisumm training-runs "$$UKRSCISUMM_RUNS"'
+
+# Upload a run's final model, and LoRA checkpoints by step, to a private Hugging Face repository.
+#   make hf-login                                                       # once
+#   make push RUN=lora-chapter-summary-v1-1024steps REPO=<user>/<name> CHECKPOINTS=512
+push:
+	@CHECKPOINTS="$(CHECKPOINTS)" DRY_RUN=$(DRY_RUN) bash scripts/jupiter/push.sh $(RUN) $(REPO)
+
+hf-login:
+	@bash -c 'source scripts/jupiter/environment.sh && \
+		uv run --locked --offline --no-sync hf auth login'
+
+# Follow a job's log live, your newest job unless JOB=<job id>. Ctrl-C stops only the watching.
+watch:
+	@bash scripts/jupiter/watch.sh $(JOB)
+
+# Your jobs since today (SINCE=YYYY-MM-DD[THH:MM]; ACTIVE=1 hides finished ones), with
 # the estimated start of pending jobs and the last log line of running ones.
 jobs:
 	@ACTIVE=$(ACTIVE) bash scripts/jupiter/jobs.sh $(SINCE)

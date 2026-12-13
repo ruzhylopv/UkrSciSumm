@@ -6,6 +6,7 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
+import polars as pl
 from decouple import config
 
 ARTIFACT_DIRECTORIES = {"lora": "adapter", "full": "model"}
@@ -257,3 +258,56 @@ def describe_training_run(output_dir: Path) -> dict[str, object]:
         "checkpoints": [{**item, "is_complete": not item["missing"]} for item in checkpoints],
         "latest_complete_checkpoint": find_latest_complete_checkpoint(output_dir),
     }
+
+
+def summarize_training_runs(runs_dir: Path) -> pl.DataFrame:
+    """Compare the training runs of a directory by budget, loss and compute.
+
+    Args:
+        runs_dir: Directory whose subdirectories hold run.json.
+
+    Returns:
+        One row per run, oldest first, with the run name, method, status, finished steps,
+        effective batch size, examples seen, learning rate, train and validation loss, peak
+        GPU memory in GB of the fullest process and training hours; null where not recorded.
+    """
+    rows = []
+    for path in runs_dir.glob(f"*/{RUN_FILE}"):
+        run = json.loads(path.read_text(encoding="utf-8"))
+        if "method" not in run:
+            continue
+        steps, batch = run.get("global_step"), run["batch"]["effective_batch_size"]
+        metrics, compute = run.get("metrics") or {}, run.get("compute") or {}
+        peaks = compute.get("peak_memory_allocated_bytes")
+        seconds = compute.get("train_runtime_seconds")
+        rows.append(
+            {
+                "created_at": run["created_at"],
+                "run": path.parent.name,
+                "method": run["method"],
+                "status": run["status"],
+                "steps": steps,
+                "batch": batch,
+                "examples": None if steps is None else steps * batch,
+                "learning_rate": run["configuration"]["training"]["learning_rate"],
+                "train_loss": metrics.get("train_loss"),
+                "eval_loss": metrics.get("eval_loss"),
+                "peak_gb": None if peaks is None else max(peaks) / 1e9,
+                "hours": None if seconds is None else seconds / 3600,
+            }
+        )
+    schema = {
+        "created_at": pl.String,
+        "run": pl.String,
+        "method": pl.String,
+        "status": pl.String,
+        "steps": pl.Int64,
+        "batch": pl.Int64,
+        "examples": pl.Int64,
+        "learning_rate": pl.Float64,
+        "train_loss": pl.Float64,
+        "eval_loss": pl.Float64,
+        "peak_gb": pl.Float64,
+        "hours": pl.Float64,
+    }
+    return pl.DataFrame(rows, schema=schema).sort("created_at").drop("created_at")

@@ -14,6 +14,7 @@ from ukrscisumm.release import (
     VALIDATION_FILE,
     build_dataset_release,
     load_test_split,
+    write_longest_examples,
 )
 from ukrscisumm.settings import load_settings
 from ukrscisumm.splits import TestAuthors, assign_split, build_splits, write_splits
@@ -273,3 +274,23 @@ def test_changed_test_file_is_refused_when_loading(tmp_path: Path) -> None:
     path.write_text(path.read_text(encoding="utf-8").replace("Підсумок", "Інше"), "utf-8")
     with pytest.raises(ValueError, match="differs from the release manifest"):
         load_test_split(tmp_path / "release")
+
+
+def test_longest_examples_are_ranked_by_sequence_tokens(tmp_path: Path) -> None:
+    release_dir = tmp_path / "release"
+    release_dir.mkdir()
+    rows = [
+        {"example_id": "e-characters", "source": "Найдовшеслововсьогоприкладу", "summary": "Так"},
+        {"example_id": "e-tokens", "source": "а б в г ґ д", "summary": "е є ж"},
+        {"example_id": "e-short", "source": "а", "summary": "б"},
+    ]
+    for name in (TRAIN_FILE, VALIDATION_FILE):
+        (release_dir / name).write_text(
+            "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8"
+        )
+    selected = write_longest_examples(
+        release_dir, tmp_path / "smoke", PROMPT_VERSION, count_sequence_words, 2, 1
+    )
+    assert list(selected[TRAIN_FILE])[0] == "e-tokens"
+    assert len(selected[TRAIN_FILE]) == 2
+    assert read_jsonl(tmp_path / "smoke" / VALIDATION_FILE) == [rows[1]]

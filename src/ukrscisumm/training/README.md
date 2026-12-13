@@ -128,8 +128,8 @@ through the framework mixed precision path. `--output-dir` and `--max-steps` ove
 configuration from the CLI; dataset paths are never part of it.
 
 Effective batch size is `per_device_train_batch_size` × `gradient_accumulation_steps` ×
-number of processes. The example configurations both give 8: LoRA on one GPU with
-accumulation 8, Full SFT on four GPUs with accumulation 2.
+number of processes. The example configurations both give 8 on four GPUs with accumulation 2;
+LoRA on one GPU gives 2.
 
 ## How it works
 
