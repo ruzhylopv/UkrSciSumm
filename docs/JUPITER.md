@@ -184,7 +184,8 @@ make hf-login                       # once, before the first upload
 make push RUN=<run> REPO=<user>/<name> CHECKPOINTS=512
 ```
 
-`METHOD` is `full` (FSDP2) or `lora` (DDP), both on one node with four GPUs. `DRY_RUN=1`
+`METHOD` is `full` (FSDP2) or `lora` (DDP), both on one node with four GPUs.
+`AFTER=<job id>` starts the job only if that one succeeded, such as its smoke test. `DRY_RUN=1`
 prints the `sbatch` command without submitting. `STEPS` defaults to `max_steps` of the
 configuration and `TIME` to 12:00:00 (01:00:00 for the smoke test); `RELEASE`, `NAME` and
 `ACCOUNT` are optional. The budget is `UKRSCISUMM_ACCOUNT`, which `login.sh` sets to the

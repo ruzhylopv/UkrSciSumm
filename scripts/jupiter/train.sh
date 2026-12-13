@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: make train METHOD=full|lora [STEPS=400] [TIME=12:00:00] [DRY_RUN=1]
+Usage: make train METHOD=full|lora [STEPS=512] [AFTER=<job id>] [TIME=12:00:00] [DRY_RUN=1]
        make train-smoke METHOD=full|lora [DRY_RUN=1]
    or: scripts/jupiter/train.sh run|smoke METHOD, with the same settings as variables
 
@@ -17,6 +17,8 @@ Check the inputs on the login node, then submit one four-GPU node through submit
 
 Optional settings:
   DRY_RUN=1  check the inputs and print the sbatch command, submit nothing
+  AFTER      start only if this job succeeded, such as the smoke test; if it fails, the
+             new job never starts and stays pending until scancel
   STEPS      optimizer steps (default: max_steps of the configuration; run only)
   TIME       wall time limit (default 12:00:00 for run, 01:00:00 for smoke)
   RELEASE    dataset release in $UKRSCISUMM_WORK/data (default chapter-summary-v1)
@@ -82,8 +84,9 @@ if compgen -G "$run_dir/checkpoint-*" >/dev/null; then
 fi
 submit=()
 [[ ${DRY_RUN:-} == 1 ]] || submit=(--submit)
+[[ -z ${AFTER:-} ]] || submit+=(--dependency "afterok:$AFTER")
 
-echo "$mode: method=$method steps=$steps time=$wall_time account=$account" \
+echo "$mode: method=$method steps=$steps time=$wall_time account=$account after=${AFTER:-none}" \
     "resume=$([[ ${#resume[@]} == 0 ]] && echo no || echo yes)"
 echo "run directory: $run_dir"
 "$script_dir/submit.sh" "$profile" --account "$account" --time "$wall_time" --job-name "$name" \

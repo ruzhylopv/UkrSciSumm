@@ -13,11 +13,12 @@ test:
 # Fine-tune on one node with four GPUs; the same line again resumes an interrupted run.
 #   make train-smoke METHOD=full            # first: 4 steps on the longest examples
 #   make train METHOD=full STEPS=400        # STEPS defaults to max_steps of the config
+#   make train METHOD=full AFTER=<job id>   # start only if that job (the smoke test) succeeded
 #   make train METHOD=full DRY_RUN=1        # only check the inputs, submit nothing
 # METHOD is full or lora. Optional: TIME=12:00:00, RELEASE, NAME, ACCOUNT.
 train train-smoke:
 	@STEPS=$(STEPS) TIME=$(TIME) RELEASE=$(RELEASE) NAME=$(NAME) ACCOUNT=$(ACCOUNT) \
-		DRY_RUN=$(DRY_RUN) bash scripts/jupiter/train.sh $(if $(filter train,$@),run,smoke) $(METHOD)
+		AFTER=$(AFTER) DRY_RUN=$(DRY_RUN) bash scripts/jupiter/train.sh $(if $(filter train,$@),run,smoke) $(METHOD)
 
 # Table of your training runs: status, steps, examples seen, losses, peak memory, hours.
 runs:

@@ -79,6 +79,12 @@ def test_dry_run_submits_nothing_and_steps_default_to_the_config(cluster: dict[s
     assert read_calls(cluster, "sbatch") == []
 
 
+def test_after_waits_for_a_successful_job(cluster: dict[str, str]) -> None:
+    result = run_make(cluster, "train", "METHOD=full", "STEPS=512", "AFTER=3218183")
+    assert result.returncode == 0, result.stderr
+    assert "--dependency=afterok:3218183" in read_calls(cluster, "sbatch")[0]
+
+
 def test_same_line_resumes_an_interrupted_run(cluster: dict[str, str]) -> None:
     run = Path(cluster["UKRSCISUMM_WORK"]) / "runs" / "full-chapter-summary-v1-400steps"
     (run / "checkpoint-50").mkdir(parents=True)
