@@ -26,7 +26,9 @@ states=()
 [[ ${ACTIVE:-} == 1 ]] && states=(--state=PENDING,RUNNING,REQUEUED,SUSPENDED)
 
 export QUEUE
-QUEUE=$(squeue -h -u "$USER" -o "%i|%j|%T|%S|%r" 2>/dev/null || true)
+QUEUE=$(squeue -h -u "$USER" -o "%i|%j|%T|%S|%r") ||
+    echo "WARNING: squeue failed, so jobs waiting for another job are missing below. They are" \
+        "probably still queued; try again in a few minutes." >&2
 
 sacct -u "$USER" -S "$since" -X ${states[@]+"${states[@]}"} \
     --format=JobID,JobName%34,Start,Elapsed,NNodes,NodeList%14,State,ExitCode |
@@ -56,7 +58,7 @@ sacct -u "$USER" -S "$since" -X ${states[@]+"${states[@]}"} \
         }
     '
 
-running=$(squeue -h -u "$USER" -t RUNNING -o "%i %j" 2>/dev/null || true)
+running=$(awk -F"|" '$3 == "RUNNING" { print $1, $2 }' <<<"$QUEUE")
 if [[ -n $running ]]; then
     echo
     echo "Running, last log line ($UKRSCISUMM_LOGS):"

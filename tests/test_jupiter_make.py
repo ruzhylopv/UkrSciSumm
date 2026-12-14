@@ -220,3 +220,22 @@ def test_evaluate_refuses_unknown_models_and_queued_evaluations(cluster: dict[st
     active = cluster | {"ACTIVE_JOB": "78", "ACTIVE_NAME": "test-chapter-summary-v1-base"}
     assert "job 78" in run_make(active, "evaluate", "RUN=base").stderr
     assert read_calls(cluster, "sbatch") == []
+
+
+def test_jobs_lists_dependent_jobs_and_warns_when_squeue_fails(cluster: dict[str, str]) -> None:
+    commands = Path(cluster["PATH"].split(os.pathsep)[0])
+    (commands / "sacct").write_text(
+        "#!/bin/bash\necho header\necho -----\necho '1 smoke PENDING'\n"
+    )
+    (commands / "sacct").chmod(0o755)
+    queued = cluster | {"ACTIVE_JOB": "2|train|PENDING|N/A|Dependency"}
+    listed = run_make(queued, "jobs")
+    assert "train" in listed.stdout
+    assert "(Dependency)" in listed.stdout
+    assert "WARNING" not in listed.stderr
+
+    (commands / "squeue").write_text("#!/bin/bash\nexit 1\n")
+    failed = run_make(queued, "jobs")
+    assert failed.returncode == 0
+    assert "1 smoke PENDING" in failed.stdout
+    assert "WARNING: squeue failed" in failed.stderr
