@@ -179,13 +179,16 @@ and the job arguments, runs the preflight, and submits:
 make train-smoke METHOD=full        # 4 steps on the 8 longest training examples
 make watch                          # follow the log of your newest job
 make runs                           # status, examples seen, losses, peak memory, hours
-make train METHOD=full STEPS=512    # the same line again resumes an interrupted run
+make train METHOD=full STEPS=501    # one epoch; the same line again resumes an interrupted run
 make evaluate RUN=<run>             # summaries of the test split, then their scores
 make hf-login                       # once, before the first upload
 make push RUN=<run> REPO=<user>/<name> CHECKPOINTS=512
 ```
 
-`METHOD` is `full` (FSDP2) or `lora` (DDP), both on one node with four GPUs.
+`METHOD` is `full` (FSDP2) or `lora` (DDP), both on one node with four GPUs. Full SFT has a
+shorter `max_seq_length` than the release, so the first run writes
+`$UKRSCISUMM_WORK/data/<release>-max45056` without the longer training and validation examples;
+one epoch is then 501 steps instead of 512. The test split is the same for both.
 `AFTER=<job id>` starts the job only if that one succeeded, such as its smoke test. `DRY_RUN=1`
 prints the `sbatch` command without submitting. `STEPS` defaults to `max_steps` of the
 configuration and `TIME` to 12:00:00 (01:00:00 for the smoke test); `RELEASE`, `NAME` and

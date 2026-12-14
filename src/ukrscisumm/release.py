@@ -416,6 +416,66 @@ def build_dataset_release(
     return manifest
 
 
+def add_sequence_tokens(
+    examples: pl.DataFrame, prompt_version: str, count_sequence_tokens: SequenceCounter
+) -> pl.DataFrame:
+    """Add the training sequence length of every example of a release file.
+
+    Args:
+        examples: Train or validation examples with source and summary columns.
+        prompt_version: Training prompt version used to format examples.
+        count_sequence_tokens: Counter of formatted training sequence tokens.
+
+    Returns:
+        The examples with a sequence_tokens column.
+    """
+    tokens = [
+        length
+        for batch in examples.iter_slices(TOKEN_BATCH_SIZE)
+        for length in count_sequence_tokens(
+            batch["source"].to_list(), batch["summary"].to_list(), prompt_version
+        )
+    ]
+    return examples.with_columns(sequence_tokens=pl.Series(tokens, dtype=pl.Int64))
+
+
+def write_examples_within_length(
+    release_dir: Path,
+    output_dir: Path,
+    prompt_version: str,
+    count_sequence_tokens: SequenceCounter,
+    max_sequence_tokens: int,
+) -> dict[str, dict[str, object]]:
+    """Copy the train and validation examples that fit a shorter training sequence length, in
+    release order, for a method that cannot train on the longest ones. The test split is
+    not affected.
+
+    Args:
+        release_dir: Dataset release directory.
+        output_dir: Destination directory, created if needed.
+        prompt_version: Training prompt version used to format examples.
+        count_sequence_tokens: Counter of formatted training sequence tokens.
+        max_sequence_tokens: Training max_seq_length.
+
+    Returns:
+        Per file name the number of kept examples and the ids of excluded ones.
+    """
+    output_dir.mkdir(parents=True, exist_ok=True)
+    report: dict[str, dict[str, object]] = {}
+    for name in (TRAIN_FILE, VALIDATION_FILE):
+        examples = add_sequence_tokens(
+            pl.read_ndjson(release_dir / name), prompt_version, count_sequence_tokens
+        )
+        kept = examples.filter(pl.col("sequence_tokens") <= max_sequence_tokens)
+        excluded = examples.filter(pl.col("sequence_tokens") > max_sequence_tokens)
+        kept.drop("sequence_tokens").write_ndjson(output_dir / name)
+        report[name] = {"kept": kept.height, "excluded_ids": excluded["example_id"].to_list()}
+    save_json(
+        output_dir / "length_limit.json", {"max_sequence_tokens": max_sequence_tokens, **report}
+    )
+    return report
+
+
 def write_longest_examples(
     release_dir: Path,
     output_dir: Path,
@@ -441,16 +501,10 @@ def write_longest_examples(
     output_dir.mkdir(parents=True, exist_ok=True)
     selected = {}
     for name, count in ((TRAIN_FILE, train_count), (VALIDATION_FILE, validation_count)):
-        examples = pl.read_ndjson(release_dir / name)
-        tokens = [
-            length
-            for batch in examples.iter_slices(TOKEN_BATCH_SIZE)
-            for length in count_sequence_tokens(
-                batch["source"].to_list(), batch["summary"].to_list(), prompt_version
-            )
-        ]
         longest = (
-            examples.with_columns(sequence_tokens=pl.Series(tokens, dtype=pl.Int64))
+            add_sequence_tokens(
+                pl.read_ndjson(release_dir / name), prompt_version, count_sequence_tokens
+            )
             .sort("sequence_tokens", "example_id", descending=[True, False])
             .head(count)
         )

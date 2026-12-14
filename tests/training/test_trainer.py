@@ -29,7 +29,7 @@ from ukrscisumm.training import (
     create_sft_trainer,
 )
 from ukrscisumm.training.data import IGNORE_INDEX
-from ukrscisumm.training.trainer import build_sft_config
+from ukrscisumm.training.trainer import build_sft_config, reduce_training_memory
 
 torch = pytest.importorskip("torch")
 transformers = pytest.importorskip("transformers")
@@ -162,6 +162,34 @@ def test_sft_configuration_disables_truncation_and_maps_options(
     assert arguments.seed == arguments.data_seed == 2026
     assert (arguments.eval_steps, arguments.save_steps) == (3, 5)
     assert build_sft_config(config, has_eval_dataset=False).eval_strategy.value == "no"
+
+
+@pytest.mark.parametrize(
+    ("method", "should_offload", "device"),
+    [("full", True, "cuda"), ("full", True, "cpu"), ("lora", False, "cuda")],
+)
+def test_memory_reduction_applies_only_where_configured(
+    tmp_path: Path, method: str, should_offload: bool, device: str
+) -> None:
+    """Offload with blocking copies on accelerators and leave LoRA runs as they were."""
+    accelerator = SimpleNamespace(device=SimpleNamespace(type=device), autocast_handler=None)
+    trainer = SimpleNamespace(accelerator=accelerator, maybe_activation_offload_context=None)
+    config = build_config(tmp_path, tmp_path, method, activation_offloading=should_offload)
+    reduce_training_memory(trainer, config)
+    has_context = trainer.maybe_activation_offload_context is not None
+    assert has_context == (should_offload and device == "cuda")
+    if method == "full":
+        assert accelerator.autocast_handler.cache_enabled is False
+    else:
+        assert accelerator.autocast_handler is None
+
+
+def test_full_run_trains_without_the_autocast_cache(
+    full_run: TrainedRun, trained_run: TrainedRun
+) -> None:
+    """Keep the setting through training, where Accelerate reads it."""
+    assert full_run.trainer.sft_trainer.accelerator.autocast_handler.cache_enabled is False
+    assert trained_run.trainer.sft_trainer.accelerator.autocast_handler is None
 
 
 def test_invalid_runs_are_rejected_before_model_loading(

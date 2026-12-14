@@ -104,7 +104,9 @@ that asks for JSON scientific notes is not part of this objective.
 - Accepts `datasets.Dataset`, `datasets.IterableDataset`, or `.jsonl`, `.json`,
   `.parquet` and `save_to_disk` directories through the CLI.
 - Examples longer than `max_seq_length` are rejected with their IDs and token counts,
-  never truncated or split. Shorten them during dataset preparation.
+  never truncated or split. Shorten them during dataset preparation, or leave them out with
+  `uv run ukrscisumm limit-examples <release> --output-dir <dir>`, which keeps the release
+  order and lists the excluded IDs in `length_limit.json`.
 - A shared `example_id` or identical `source` in train and validation is an error; a
   shared `document_id` is a warning. Splits are never created here.
 - Extra columns are kept but never added to prompts.
@@ -113,7 +115,15 @@ that asks for JSON scientific notes is not part of this objective.
 
 [config/lora.toml](../../../config/lora.toml) and
 [config/full_sft.toml](../../../config/full_sft.toml) differ only in method-specific
-values. Their values are starting points, not tuned hyperparameters.
+values and in `max_seq_length`: 65,536 tokens for LoRA and 45,056 for Full SFT. Their values
+are starting points, not tuned hyperparameters.
+
+Full SFT ran out of GPU memory on four GH200 GPUs with 65,536 tokens (job 3218183). It
+therefore trains without the 83 training and 9 validation examples of `chapter-summary-v1`
+above 45,056 tokens, which is a limitation when comparing it with LoRA. It also keeps
+activations saved for backward in CPU memory (`activation_offloading`) and disables the
+autocast weight cache; neither changes the gradients. A simulation estimates a peak of about
+84 of 95 GiB per GPU at that length; the smoke test has to confirm it.
 
 - `[model]`: `model_id`, `revision`, `dtype`, `attn_implementation`, `local_files_only`.
 - `[lora]`: `r`, `lora_alpha`, `lora_dropout`, `bias`, `target_modules`,
@@ -121,7 +131,7 @@ values. Their values are starting points, not tuned hyperparameters.
 - `[training]`: `method` (default `lora`), `output_dir`, `prompt_version`,
   `learning_rate` (required, method-specific), `max_seq_length`, `max_steps` or
   `num_train_epochs`, batch and accumulation, scheduler, `bf16`,
-  `gradient_checkpointing`, `seed` (2026), logging, evaluation and checkpoint steps.
+  `gradient_checkpointing`, `activation_offloading` (default `false`), `seed` (2026), logging, evaluation and checkpoint steps.
 
 Full SFT requires `dtype = "float32"` master weights; `bf16 = true` keeps BF16 compute
 through the framework mixed precision path. `--output-dir` and `--max-steps` override the
@@ -210,6 +220,7 @@ resolved resume checkpoint. Source texts are never stored.
 
 Keep the base checkpoint and revision, data splits, frozen test set, prompt version,
 `max_seq_length`, evaluation code, and decoding settings identical across experiments.
+The shorter Full SFT limit is a known exception to state with the results.
 Learning rate and step budget may differ per method; compare either the best
 configurations under a documented search budget, or quality against measured compute
 from `run.json`. Fewer trainable parameters alone is not evidence of efficiency.

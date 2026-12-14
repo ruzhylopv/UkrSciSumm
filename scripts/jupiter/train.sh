@@ -15,6 +15,9 @@ Check the inputs on the login node, then submit one four-GPU node through submit
   smoke  4 steps on the 8 longest training examples, the worst case for GPU memory, in a
          new $UKRSCISUMM_RUNS/smoke-METHOD-<time> directory.
 
+A configuration with a smaller max_seq_length than the release trains without the examples
+over it; the test split stays complete.
+
 Optional settings:
   DRY_RUN=1  check the inputs and print the sbatch command, submit nothing
   AFTER      start only if this job succeeded, such as the smoke test; if it fails, the
@@ -54,14 +57,28 @@ account=${ACCOUNT:-${UKRSCISUMM_ACCOUNT:-}}
 release=${RELEASE:-chapter-summary-v1}
 data=$UKRSCISUMM_WORK/data/$release
 [[ -d $data ]] || fail "dataset release $data does not exist"
+read_number() {
+    sed -nE "s/^ *\"?$1\"? *[=:] *([0-9]+).*/\1/p" "$2" | head -n 1
+}
+max_tokens=$(read_number max_seq_length "$config")
+release_tokens=$(read_number max_sequence_tokens "$data/manifest.json")
+if ((max_tokens < release_tokens)); then
+    limited=$UKRSCISUMM_WORK/data/$release-max$max_tokens
+    if [[ ! -f $limited/length_limit.json ]]; then
+        echo "Leaving out examples of $release over $max_tokens tokens, once per limit"
+        (umask 077 && uv run --locked --offline --no-sync ukrscisumm limit-examples "$data" \
+            --output-dir "$limited" --training-config "$config" --local-files-only)
+    fi
+    data=$limited
+fi
 
 if [[ $mode == smoke ]]; then
     steps=4
     wall_time=${TIME:-01:00:00}
     name=smoke-$method-$(date +%Y%m%d-%H%M%S)
-    smoke_data=$UKRSCISUMM_WORK/data/smoke-$release
+    smoke_data=$UKRSCISUMM_WORK/data/smoke-${data##*/}
     if [[ ! -f $smoke_data/train.jsonl || ! -f $smoke_data/validation.jsonl ]]; then
-        echo "Selecting the longest examples of $release, once per release"
+        echo "Selecting the longest examples of ${data##*/}, once"
         (umask 077 && uv run --locked --offline --no-sync ukrscisumm longest-examples "$data" \
             --output-dir "$smoke_data" --training-config "$config" --local-files-only)
     fi

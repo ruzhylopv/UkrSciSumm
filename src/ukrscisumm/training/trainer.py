@@ -180,6 +180,29 @@ def verify_distributed_strategy(sft_trainer: Any, method: TrainingMethod) -> Non
         )
 
 
+def reduce_training_memory(sft_trainer: Any, config: TrainingConfig) -> None:
+    """Lower GPU memory of a constructed trainer without changing the computed gradients.
+
+    Method full disables the autocast weight cache, which would otherwise hold a BF16 copy of
+    every gathered layer until the forward pass ends. With activation_offloading, activations
+    saved for backward wait in CPU memory. The copies are blocking and use pageable memory:
+    the pinned allocator behind the offloading of TRL keeps its blocks for every sequence
+    length and could exhaust the node, and its asynchronous copies are only safe when pinned.
+
+    Args:
+        sft_trainer: Constructed TRL trainer, before training starts.
+        config: Validated training configuration.
+    """
+    accelerator = sft_trainer.accelerator
+    if config.training.method == "full":
+        accelerator.autocast_handler = importlib.import_module("accelerate.utils").AutocastKwargs(
+            cache_enabled=False
+        )
+    if config.training.activation_offloading and accelerator.device.type != "cpu":
+        graph = importlib.import_module("torch.autograd.graph")
+        sft_trainer.maybe_activation_offload_context = graph.save_on_cpu(pin_memory=False)
+
+
 def describe_distribution(sft_trainer: Any) -> dict[str, object]:
     """Describe the parallelism selected by the launcher for run metadata.
 
@@ -353,6 +376,7 @@ def _build_metadata(
             "weights_dtype": base_model["dtype"],
             "bf16_autocast": options.bf16,
             "gradient_checkpointing": options.gradient_checkpointing,
+            "activation_offloading": options.activation_offloading,
         },
         "seed": options.seed,
         "environment": {
@@ -584,6 +608,7 @@ def create_sft_trainer(
         processing_class=processor,
     )
     verify_distributed_strategy(sft_trainer, options.method)
+    reduce_training_memory(sft_trainer, config)
     splits: dict[str, SplitSummary] = {}
     sft_trainer.train_dataset, splits["train"] = validate_prepared_split(
         train_dataset, sft_trainer.train_dataset, options.max_seq_length, "train"

@@ -30,6 +30,7 @@ case $launcher in
     fsdp2)
         export CUDA_VISIBLE_DEVICES=0,1,2,3
         gpus=4
+        export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
         command=(accelerate launch --config_file config/accelerate_fsdp2.yaml scripts/train_sft.py)
         ;;
     *)

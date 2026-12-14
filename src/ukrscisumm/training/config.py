@@ -116,6 +116,8 @@ class TrainingOptions:
         seed: Seed for LoRA initialization, data order, and dropout.
         bf16: Whether the trainer runs forward and backward passes under BF16 autocast.
         gradient_checkpointing: Whether decoder activations are recomputed to save memory.
+        activation_offloading: Whether activations saved for backward wait in CPU memory,
+            which is slower but leaves gradients unchanged.
         logging_steps: Optimizer steps between training loss records.
         eval_steps: Optimizer steps between validation runs, or None for final evaluation only.
         save_steps: Optimizer steps between resumable checkpoints, or None to disable them.
@@ -140,6 +142,7 @@ class TrainingOptions:
     seed: int = 2026
     bf16: bool = True
     gradient_checkpointing: bool = True
+    activation_offloading: bool = False
     logging_steps: int = 10
     eval_steps: int | None = None
     save_steps: int | None = None
@@ -200,7 +203,7 @@ class TrainingOptions:
             raise ValueError("optim must be adamw_torch_fused or adamw_torch")
         if type(self.seed) is not int or self.seed < 0:
             raise ValueError("seed must be a nonnegative integer")
-        for name in ("bf16", "gradient_checkpointing"):
+        for name in ("bf16", "gradient_checkpointing", "activation_offloading"):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f"{name} must be a boolean")
 
