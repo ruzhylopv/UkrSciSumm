@@ -1,5 +1,6 @@
 .PHONY: kaggle-push kaggle-status kaggle-pull setup test train train-smoke runs evaluate push \
-	hf-login watch jobs jobs-watch modal-evaluate modal-score slides demo
+	hf-login watch jobs jobs-watch modal-evaluate modal-score modal-demo \
+	slides demo
 
 setup:
 	uv python install
@@ -31,6 +32,11 @@ modal-score:
 		--predictions-dir $(PREDICTIONS) \
 		$(if $(TRAINING_RELEASE),--training-release $(TRAINING_RELEASE)) \
 		$(if $(OVERWRITE),--overwrite)
+
+# Serve the built results demo (.artifacts/demo-site) from a small Modal CPU container, behind a
+# login page with one shared password. Prints the URL and runs until Ctrl-C, which takes it down.
+modal-demo:
+	uv run --locked modal serve scripts/modal/demo.py
 
 # ---- Laptop: final presentation (slides/README.md), inputs copied into .artifacts first ----
 

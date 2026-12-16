@@ -70,6 +70,8 @@ It runs `slides/demo/build.py` into `.artifacts/demo-site` (about 10 s) and serv
 (cd .artifacts && zip -qr demo-site.zip demo-site) && rclone copy .artifacts/demo-site.zip drive:v2/releases/demo/
 ```
 
+To open the same site from another machine, `make modal-demo` serves `.artifacts/demo-site` at a temporary Modal URL, behind a login page with a shared password, until Ctrl-C. See [docs/MODAL.md](../docs/MODAL.md#results-demo).
+
 ### How the site works
 
 `build.py` precomputes everything into static JSON; `index.html`, `app.js` and `style.css` are plain HTML, JavaScript and CSS with no build step and no server logic. The front end reads:

@@ -118,3 +118,31 @@ recorded as `"is_declared": true` in `model.training`, which the faithfulness re
 
 Uploading the test requests sends copyrighted source text to Modal; the downloaded
 summaries stay out of `.artifacts/` and Git.
+
+## Results demo
+
+`scripts/modal/demo.py` serves the built results site of [slides/README.md](../slides/README.md#live-demo)
+at a Modal URL. It hosts `.artifacts/demo-site` unchanged, on one container with 0.125 CPU cores
+and 256 MiB of memory.
+
+The site shows copyrighted chapters, so every visitor first gets a login page
+(`scripts/modal/login.html`) that asks for one shared password; nothing of the site is sent before
+it is entered. A session cookie keeps the browser logged in until it is closed or the password
+changes. Set the password once, use a long random one because the URL is public, and give it only
+to the people who need it. The same command with `--force` changes it:
+
+```bash
+uv run modal secret create ukrscisumm-demo DEMO_PASSWORD=<password>
+```
+
+Get the site from the shared drive or build it, as described in
+[slides/README.md](../slides/README.md#launching), then start it:
+
+```bash
+make modal-demo
+```
+
+The command prints the URL, `https://<workspace>--d-dev.us-east.modal.run`. Modal always
+puts the workspace name first. The command stays in the foreground, and Ctrl-C stops the app and
+takes the URL down. The container stops after 5 minutes without requests, and the next visit starts
+it again, so open the page shortly before presenting.
