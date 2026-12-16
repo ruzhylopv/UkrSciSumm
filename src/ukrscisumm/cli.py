@@ -631,3 +631,73 @@ def compare_evaluations_command(
     from ukrscisumm.evaluation.scoring import compare_evaluations
 
     compare_evaluations(baseline, candidate, output_dir)
+
+
+@app.command("evaluate-faithfulness")
+def evaluate_faithfulness(
+    dataset: Annotated[
+        Path, typer.Option(help="Dataset release directory; only its test split is checked.")
+    ],
+    predictions: Annotated[
+        Path, typer.Option(help="Inference run directory holding summaries.jsonl.")
+    ],
+    output_dir: Annotated[
+        Path | None, typer.Option(help="Destination, PREDICTIONS/faithfulness by default.")
+    ] = None,
+    metrics: Annotated[
+        str, typer.Option(help="Comma-separated subset of numbers and entailment.")
+    ] = "numbers,entailment",
+    config_path: Annotated[
+        Path | None,
+        typer.Option("--config", help="Faithfulness TOML, config/faithfulness.toml by default."),
+    ] = None,
+    local_files_only: Annotated[bool, typer.Option(help="Load only the cached NLI model.")] = False,
+    check_only: Annotated[
+        bool,
+        typer.Option(
+            help="Check the release, predictions and trained model, and that the NLI model is "
+            "cached, without loading weights, then exit."
+        ),
+    ] = False,
+    overwrite: Annotated[bool, typer.Option(help="Replace an existing output directory.")] = False,
+) -> None:
+    """Check one model's predictions on the test split against their sources: numbers absent
+    from the source and NLI entailment of every summary sentence, with clustered bootstrap
+    intervals and no text in the outputs."""
+    from ukrscisumm.evaluation.faithfulness import (
+        FAITHFULNESS_CONFIG_PATH,
+        load_faithfulness_config,
+        run_faithfulness,
+    )
+
+    path = config_path or FAITHFULNESS_CONFIG_PATH
+    result = run_faithfulness(
+        dataset,
+        predictions,
+        load_faithfulness_config(path),
+        [name.strip() for name in metrics.split(",") if name.strip()],
+        output_dir,
+        local_files_only,
+        check_only,
+        overwrite,
+        path,
+    )
+    if check_only:
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+@app.command("compare-faithfulness")
+def compare_faithfulness_command(
+    baseline: Annotated[
+        Path, typer.Option(help="Faithfulness directory of the baseline, the base model.")
+    ],
+    candidate: Annotated[
+        list[Path], typer.Option(help="Faithfulness directory of a trained model, repeatable.")
+    ],
+    output_dir: Annotated[Path, typer.Option(help="New directory for the comparison.")],
+) -> None:
+    """Compare trained models with the baseline on faithfulness by paired clustered bootstrap
+    differences; write comparison.json and comparison.md."""
+    from ukrscisumm.evaluation.faithfulness import compare_faithfulness
+
+    compare_faithfulness(baseline, candidate, output_dir)

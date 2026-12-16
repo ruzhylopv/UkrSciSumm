@@ -1,4 +1,4 @@
-.PHONY: setup test train train-smoke runs evaluate push hf-login watch jobs jobs-watch
+.PHONY: kaggle-push kaggle-status kaggle-pull setup test train train-smoke runs evaluate push hf-login watch jobs jobs-watch
 
 setup:
 	uv python install
@@ -7,6 +7,21 @@ setup:
 
 test:
 	uv run --locked pytest
+
+# ---- Laptop: faithfulness on a free Kaggle GPU, see scripts/kaggle/faithfulness.sh ----
+
+# Upload runs from ~/ukrscisumm-local/runs (all by default) and start the private kernel.
+#   make kaggle-push RUNS="test-chapter-summary-v1-base test-lora-chapter-summary-v1-1024steps"
+#   make kaggle-status                     # queued, running, complete or error
+#   make kaggle-pull                       # results and comparison with the base run
+kaggle-push:
+	@bash scripts/kaggle/faithfulness.sh push $(RUNS)
+
+kaggle-status:
+	@bash scripts/kaggle/faithfulness.sh status
+
+kaggle-pull:
+	@bash scripts/kaggle/faithfulness.sh pull
 
 # ---- JUPITER login node, after: source scripts/jupiter/login.sh <project> ----
 
