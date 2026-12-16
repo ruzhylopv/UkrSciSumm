@@ -35,7 +35,7 @@ uv run modal setup                                 # authenticates this machine
 uv run modal secret create huggingface-secret HF_TOKEN=<token with read access to the adapter>
 ```
 
-The image is built from `pyproject.toml` and `uv.lock` (`training` extra, without the dev
+The image, defined in `scripts/modal/vllm_server.py`, is built from `pyproject.toml` and `uv.lock` (`training` extra, without the dev
 group), the package sources and `config/`. vLLM pins its own PyTorch, so it lives in a
 separate environment, `/opt/vllm`, with `vllm==0.35.0` and the locked `transformers==5.23.0`;
 the project environment only talks to it over HTTP. Two volumes are created on first use:
@@ -118,3 +118,62 @@ recorded as `"is_declared": true` in `model.training`, which the faithfulness re
 
 Uploading the test requests sends copyrighted source text to Modal; the downloaded
 summaries stay out of `.artifacts/` and Git.
+
+## Results demo
+
+`scripts/modal/demo.py` serves the built results site of [slides/README.md](../slides/README.md#live-demo)
+at a Modal URL. It hosts `.artifacts/demo-site` unchanged, on one container with 1 CPU core
+and 256 MiB of memory. The **Try it** page, which summarizes a pasted text with the base model and
+with the LoRA adapter, is currently disabled (see [Live summaries](#live-summaries)).
+
+The site shows copyrighted chapters, so every visitor first gets a login page
+(`scripts/modal/login.html`) that asks for one shared password; nothing of the site is sent before
+it is entered. A session cookie keeps the browser logged in until it is closed or the password
+changes. Set the password once, use a long random one because the URL is public, and give it only
+to the people who need it. The same command with `--force` changes it:
+
+```bash
+uv run modal secret create ukrscisumm-demo DEMO_PASSWORD=<password>
+```
+
+Get the site from the shared drive or build it, as described in
+[slides/README.md](../slides/README.md#launching), then start it:
+
+```bash
+make modal-demo
+```
+
+The command prints the URL, `https://<workspace>--d-dev.us-east.modal.run`. Modal always
+puts the workspace name first. The command stays in the foreground, and Ctrl-C stops the app and
+takes the URL down. The container stops after 5 minutes without requests, and the next visit starts
+it again, so open the page shortly before presenting.
+
+### Live summaries
+
+Live summaries are disabled: the Try it tab is hidden, the summaries API is off, and
+`make modal-demo` creates no GPU container and builds no vLLM image. To enable them, set
+`IS_INFERENCE_ENABLED = True` in `scripts/modal/demo.py`, remove `hidden` from the Try it tab in
+`slides/demo/index.html`, and rebuild the site. The rest of this section describes the enabled
+state.
+
+`SummaryServer` in `scripts/modal/demo.py` is one L40S container, at most one at a time, running
+the same `vllm serve` as the test inference; both scripts take it from
+`scripts/modal/vllm_server.py`. The base weights are loaded once. Each request names either the
+base model or `adapter` in the `model` field, and vLLM applies the LoRA weights only to the
+latter, so both summaries of a text are decoded together on the same GPU.
+
+The adapter is `checkpoint-448` at the commit that produced the test predictions, with the same
+prompt and greedy decoding up to 8 192 tokens. A summary that stops at this limit is marked on the
+page. A text can have up to 300 000 characters.
+
+| Request                   | Answer                                                                             |
+| ------------------------- | ---------------------------------------------------------------------------------- |
+| `POST /api/summaries`     | text as the body; 202 with one Modal call identifier under `baseline` and `lora`   |
+| `GET /api/summaries/<id>` | 202 while it is queued or running, 200 with `text` and `is_capped`, 500 on failure |
+
+Both need the session cookie. The page polls, because Modal ends HTTP requests after 150 seconds
+and a cold start alone takes longer.
+
+The GPU container starts with the first text, not with the page, and stops after 5 minutes without
+requests. Submit a short text a few minutes before presenting. It needs `huggingface-secret` from
+[One-time setup](#one-time-setup). Submitted texts are sent to Modal.

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>UkrSciSumm · results demo</title>
 <link rel="stylesheet" href="style.css">
-<script src="plotly.min.js"></script>
+<script src="plotly.min.js" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -17,6 +17,7 @@
     <button class="tab is-active" data-tab="overview" role="tab">Overview</button>
     <button class="tab" data-tab="results" role="tab">Results</button>
     <button class="tab" data-tab="examples" role="tab">Examples</button>
+    <button class="tab" data-tab="generate" role="tab" hidden>Try it</button>
   </nav>
   <div class="zoom" aria-label="Text size">
     <button id="zoom-out" title="Smaller text">A−</button>
@@ -156,11 +157,32 @@
       </div>
     </div>
   </section>
+
+  <section id="view-generate" class="view">
+    <form id="generate-form">
+      <label for="generate-source">Text to summarize, in Ukrainian</label>
+      <textarea id="generate-source" rows="14" placeholder="Paste a dissertation chapter"></textarea>
+      <div class="generate-actions">
+        <button id="generate-button" type="submit">Generate summaries</button>
+        <span class="hint" id="generate-status" role="status">The first request starts the GPU server, which takes a few minutes.</span>
+      </div>
+    </form>
+    <div class="columns pair">
+      <section class="col col-baseline">
+        <header><h3>Baseline Lapa</h3><span class="col-info" id="generated-info-baseline"></span></header>
+        <div class="text" id="generated-baseline"></div>
+      </section>
+      <section class="col col-lora">
+        <header><h3>Lapa + LoRA</h3><span class="col-info" id="generated-info-lora"></span></header>
+        <div class="text" id="generated-lora"></div>
+      </section>
+    </div>
+  </section>
 </main>
 
 <footer class="footer">
   Texts are excerpts of copyrighted Ukrainian dissertations and autoreferats, shown for research use only. Do not publish or share this site.
 </footer>
-<script src="app.js"></script>
+<script src="app.js" defer></script>
 </body>
 </html>

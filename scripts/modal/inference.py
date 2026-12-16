@@ -1,10 +1,6 @@
-import importlib
-import json
 import logging
 import os
-import subprocess
 import sys
-import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from hashlib import sha256
@@ -12,10 +8,26 @@ from io import BytesIO
 from pathlib import Path, PurePosixPath
 
 import modal
-import requests
 from modal.types import FileEntryType
+from vllm_server import (
+    GPU,
+    HF_HOME,
+    MAX_MODEL_LEN,
+    MODEL_CONFIG,
+    REMOTE_CONFIG,
+    SEED,
+    SERVED_ADAPTER,
+    SERVER_URL,
+    VLLM_TRANSFORMERS_VERSION,
+    VLLM_VERSION,
+    download_models,
+    hf_cache,
+    hf_secret,
+    start_server,
+    vllm_image,
+    wait_for_server,
+)
 
-from ukrscisumm.fetch import PoliteSession
 from ukrscisumm.inference import (
     InferenceJob,
     configure_model,
@@ -25,7 +37,6 @@ from ukrscisumm.inference import (
     shard_records_path,
 )
 from ukrscisumm.llm import load_model_config
-from ukrscisumm.llm.openai_compatible import SESSION_SETTINGS
 from ukrscisumm.summarization import load_summarization_config
 from ukrscisumm.training.artifacts import collect_code_revision, utc_timestamp, write_json
 
@@ -39,41 +50,13 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 REPOSITORY = Path(__file__).resolve().parents[2] if modal.is_local() else Path("/root")
-GPU = "L40S"
 VOLUME_ROOT = PurePosixPath("/vol")
-HF_HOME = PurePosixPath("/cache/huggingface")
-REMOTE_CONFIG = Path("/root/config")
-MODEL_CONFIG = REMOTE_CONFIG / "lapa.toml"
 SUMMARIZATION_CONFIG = REMOTE_CONFIG / "summarization.toml"
 RUN_RECORD_FILE = "modal-run.json"
 HOUR = 3600
-VLLM_VERSION = "0.35.0"
-VLLM_TRANSFORMERS_VERSION = "5.23.0"
-VLLM_ENVIRONMENT = "/opt/vllm"
-SERVER_PORT = 8000
-SERVER_URL = f"http://127.0.0.1:{SERVER_PORT}"
-SERVED_ADAPTER = "adapter"
-MAX_MODEL_LEN = 131072
-SERVER_START_SECONDS = 30 * 60
-SEED = 2026
 
-image = (
-    modal.Image.debian_slim(python_version="3.14")
-    .apt_install("gcc")
-    .uv_sync(str(REPOSITORY), extras=["training"], extra_options="--no-dev")
-    .run_commands(
-        f"/.uv/uv venv --python 3.14 {VLLM_ENVIRONMENT}",
-        f"/.uv/uv pip install --python {VLLM_ENVIRONMENT}/bin/python vllm=={VLLM_VERSION} "
-        f"transformers=={VLLM_TRANSFORMERS_VERSION}",
-    )
-    .env({"HF_HOME": str(HF_HOME), "HF_HUB_DISABLE_PROGRESS_BARS": "1"})
-    .add_local_dir(REPOSITORY / "config", str(REMOTE_CONFIG))
-    .add_local_python_source("ukrscisumm", ignore=[])
-)
 volume = modal.Volume.from_name("ukrscisumm-inference", create_if_missing=True)
-hf_cache = modal.Volume.from_name("ukrscisumm-hf-cache", create_if_missing=True)
-hf_secret = modal.Secret.from_name("huggingface-secret", required_keys=["HF_TOKEN"])
-app = modal.App("ukrscisumm-inference", image=image)
+app = modal.App("ukrscisumm-inference", image=vllm_image)
 
 
 @app.function(volumes={HF_HOME: hf_cache}, secrets=[hf_secret], timeout=2 * HOUR)
@@ -92,96 +75,7 @@ def stage_models(
     Returns:
         Local adapter directory inside the cache snapshot, which names the resolved commit.
     """
-    hub = importlib.import_module("huggingface_hub")
-    model = load_model_config(MODEL_CONFIG)
-    logger.info("Staging %s at %s", model.model_id, model.revision)
-    hub.snapshot_download(model.model_id, revision=model.revision)
-    hf_cache.commit()
-    logger.info("Staging %s at %s", adapter_repo, adapter_revision or "the default branch")
-    snapshot = Path(
-        hub.snapshot_download(
-            adapter_repo,
-            revision=adapter_revision,
-            allow_patterns=f"{adapter_subfolder}/*" if adapter_subfolder else None,
-        )
-    )
-    hf_cache.commit()
-    cache_root = Path(HF_HOME)
-    snapshot = cache_root / snapshot.relative_to(cache_root.resolve())
-    adapter_path = snapshot / adapter_subfolder if adapter_subfolder else snapshot
-    adapter = json.loads((adapter_path / "adapter_config.json").read_text(encoding="utf-8"))
-    if adapter["base_model_name_or_path"] != model.model_id or adapter.get("revision") not in (
-        None,
-        model.revision,
-    ):
-        raise ValueError(
-            f"{adapter_repo} was trained on {adapter['base_model_name_or_path']!r} at "
-            f"{adapter.get('revision')!r}, not {model.model_id!r} at {model.revision!r}"
-        )
-    return str(adapter_path)
-
-
-def start_server(adapter_path: str, max_num_seqs: int) -> subprocess.Popen[bytes]:
-    """Start vLLM serving the configured base checkpoint with the adapter, offline.
-
-    Args:
-        adapter_path: Staged adapter directory served under the name adapter.
-        max_num_seqs: Largest number of sequences decoded together.
-
-    Returns:
-        The server process, listening on SERVER_PORT once its health check succeeds.
-    """
-    model = load_model_config(MODEL_CONFIG)
-    adapter = json.loads((Path(adapter_path) / "adapter_config.json").read_text(encoding="utf-8"))
-    command = [
-        f"{VLLM_ENVIRONMENT}/bin/vllm",
-        "serve",
-        model.model_id,
-        "--revision",
-        str(model.revision),
-        "--tokenizer-revision",
-        str(model.revision),
-        "--served-model-name",
-        model.model_id,
-        "--dtype",
-        model.dtype,
-        "--max-model-len",
-        str(MAX_MODEL_LEN),
-        "--max-num-seqs",
-        str(max_num_seqs),
-        "--limit-mm-per-prompt",
-        json.dumps({"image": 0}),
-        "--enable-lora",
-        "--lora-modules",
-        f"{SERVED_ADAPTER}={adapter_path}",
-        "--max-lora-rank",
-        str(adapter["r"]),
-        "--seed",
-        str(SEED),
-        "--port",
-        str(SERVER_PORT),
-    ]
-    logger.info("Starting %s", " ".join(command))
-    return subprocess.Popen(command, env=os.environ | {"HF_HUB_OFFLINE": "1"})
-
-
-def wait_for_server(server: subprocess.Popen[bytes]) -> None:
-    """Wait until the server answers its health check; fail when it exits or never starts.
-
-    Args:
-        server: Server process started by start_server.
-    """
-    session = PoliteSession(SESSION_SETTINGS)
-    deadline = time.monotonic() + SERVER_START_SECONDS
-    while time.monotonic() < deadline:
-        if server.poll() is not None:
-            raise RuntimeError(f"vLLM exited with {server.returncode} before serving")
-        try:
-            session.get(f"{SERVER_URL}/health", timeout=10)
-            return
-        except requests.ConnectionError:
-            time.sleep(10)
-    raise TimeoutError(f"vLLM did not serve within {SERVER_START_SECONDS} seconds")
+    return download_models(adapter_repo, adapter_revision, adapter_subfolder)
 
 
 @app.function(
