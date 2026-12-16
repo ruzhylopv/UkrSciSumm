@@ -41,6 +41,7 @@ An interactive results site for presenting live. Tabs:
 - **Overview**: headline numbers, funnel and diagrams.
 - **Results**: the slide charts, interactive.
 - **Examples**: all 507 test chapters with the source, the author's summary, the baseline and LoRA side by side.
+- **Try it**: summarizes a pasted text with the baseline and LoRA. It needs the GPU server of `make modal-demo`; with `make demo` it only shows a message.
 
 In Examples, passages of 8 or more words copied from the chapter are highlighted, and clicking one scrolls the source to it. Arrow keys move between examples, `/` focuses the search, and A− / A+ scale the text for the projector. A link such as `#examples/e-e88528e7963d` opens one example directly.
 
@@ -74,7 +75,7 @@ To open the same site from another machine, `make modal-demo` serves `.artifacts
 
 ### How the site works
 
-`build.py` precomputes everything into static JSON; `index.html`, `app.js` and `style.css` are plain HTML, JavaScript and CSS with no build step and no server logic. The front end reads:
+`build.py` precomputes everything into static JSON; `index.html`, `app.js` and `style.css` are plain HTML, JavaScript and CSS with no build step. Only the Try it tab needs server logic, the summaries API of `scripts/modal/demo.py`. The front end reads:
 
 | File                       | Contents                                                                                                                                                          |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -83,7 +84,7 @@ To open the same site from another machine, `make modal-demo` serves `.artifacts
 | `data/numbers.json`        | numbers quoted on the slides, used by the Overview cards                                                                                                          |
 | `data/figures/{name}.json` | Plotly figures written by `figures.py`                                                                                                                            |
 
-Realtime inference would need a real server in place of `http.server`: an endpoint that takes a chapter and returns a summary, and an extra column in the Examples reader that calls it. `copied_spans` in `build.py` gives the same highlighting for a new summary if it runs server side.
+Live summaries are described in [docs/MODAL.md](../docs/MODAL.md#live-summaries). They are shown without the copied passages highlighted; `copied_spans` in `build.py` would give the same highlighting if it ran server side.
 
 ## Slide plan
 

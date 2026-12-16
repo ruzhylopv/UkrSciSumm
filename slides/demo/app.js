@@ -22,6 +22,10 @@ const SCORES = [
   { key: "entailment_contradicted_share", name: "Contradicted", digits: 2, percent: true, lowerIsBetter: true },
 ];
 
+const SUMMARIES_PATH = "api/summaries";
+const MAX_TEXT_CHARACTERS = 300000;
+const POLL_MILLISECONDS = 3000;
+
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const formatNumber = (value) => Math.round(value).toLocaleString("en-US");
@@ -199,7 +203,7 @@ async function selectExample(id) {
   $("#ex-title").textContent = row.field || "Unknown field";
   $("#ex-meta").textContent = `${id} · chapter ${row.chapter ?? "?"} · defended ${row.year ?? "?"}${row.featured ? ` · featured #${row.featured}` : ""}`;
   renderScoreboard(row);
-  $$(".text").forEach((element) => (element.innerHTML = '<span class="empty">Loading…</span>'));
+  $$("#columns .text").forEach((element) => (element.innerHTML = '<span class="empty">Loading…</span>'));
   const texts = await loadJson(`data/texts/${id}.json`);
   if (state.current !== id) return;
   state.texts = texts;
@@ -252,7 +256,75 @@ function step(offset) {
   selectExample(next.id);
 }
 
+function countWords(text) {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+async function readSummaryResponse(response) {
+  if (response.status === 401) throw new Error("The session has ended. Reload the page to log in again.");
+  if ([404, 501].includes(response.status)) throw new Error("This copy of the site has no GPU server. Start it with make modal-demo.");
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.error || `The server answered ${response.status}.`);
+  }
+  return response.json();
+}
+
+async function waitForSummary(callId, onWait) {
+  for (;;) {
+    const response = await fetch(`${SUMMARIES_PATH}/${callId}`).catch(() => null);
+    if (response && response.status !== 202) return readSummaryResponse(response);
+    onWait();
+    await new Promise((resolve) => setTimeout(resolve, POLL_MILLISECONDS));
+  }
+}
+
+async function showGeneratedSummary(model, callId) {
+  const started = Date.now();
+  const seconds = () => Math.round((Date.now() - started) / 1000);
+  const info = $(`#generated-info-${model}`);
+  const output = $(`#generated-${model}`);
+  try {
+    const summary = await waitForSummary(callId, () => (info.textContent = `waiting · ${seconds()} s`));
+    output.innerHTML = renderText(summary.text, [], model);
+    info.textContent = `${formatNumber(countWords(summary.text))} words · ${seconds()} s${summary.is_capped ? " · hit token limit" : ""}`;
+  } catch (error) {
+    output.textContent = error.message;
+    info.textContent = "failed";
+  }
+}
+
+async function generateSummaries(event) {
+  event.preventDefault();
+  const text = $("#generate-source").value;
+  const status = $("#generate-status");
+  if (!text.trim()) {
+    status.textContent = "Paste a text first.";
+    return;
+  }
+  if (text.length > MAX_TEXT_CHARACTERS) {
+    status.textContent = `The text has ${formatNumber(text.length)} characters. The limit is ${formatNumber(MAX_TEXT_CHARACTERS)}.`;
+    return;
+  }
+  $("#generate-button").disabled = true;
+  status.textContent = `Summarizing ${formatNumber(countWords(text))} words with both models. If the GPU server is not running yet, it needs a few minutes to start.`;
+  for (const model of ["baseline", "lora"]) {
+    $(`#generated-${model}`).textContent = "";
+    $(`#generated-info-${model}`).textContent = "";
+  }
+  try {
+    const calls = await readSummaryResponse(await fetch(SUMMARIES_PATH, { method: "POST", body: text }));
+    await Promise.all(Object.entries(calls).map(([model, callId]) => showGeneratedSummary(model, callId)));
+    status.textContent = "Done.";
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    $("#generate-button").disabled = false;
+  }
+}
+
 function bindEvents() {
+  $("#generate-form").addEventListener("submit", generateSummaries);
   $$(".tab").forEach((tab) => tab.addEventListener("click", () => showTab(tab.dataset.tab)));
   $("#zoom-in").addEventListener("click", () => { state.scale = Math.min(1.6, state.scale + 0.1); applyScale(); });
   $("#zoom-out").addEventListener("click", () => { state.scale = Math.max(0.7, state.scale - 0.1); applyScale(); });
@@ -279,7 +351,7 @@ function bindEvents() {
     if (mark) jumpToSource(mark);
   });
   document.addEventListener("keydown", (event) => {
-    if (event.target instanceof Element && event.target.matches("input, select")) {
+    if (event.target instanceof Element && event.target.matches("input, select, textarea")) {
       if (event.key === "Escape") event.target.blur();
       return;
     }
@@ -300,7 +372,7 @@ async function init() {
   bindEvents();
   renderList();
   const [tab, id] = location.hash.slice(1).split("/");
-  showTab(["overview", "results", "examples"].includes(tab) ? tab : "overview", false);
+  showTab(["overview", "results", "examples", "generate"].includes(tab) ? tab : "overview", false);
   await selectExample(id || state.visible[0]?.id);
   if (tab === "examples") showTab("examples");
 }

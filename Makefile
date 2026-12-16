@@ -35,6 +35,7 @@ modal-score:
 
 # Serve the built results demo (.artifacts/demo-site) from a small Modal CPU container, behind a
 # login page with one shared password. Prints the URL and runs until Ctrl-C, which takes it down.
+# The Try it page starts one L40S container with vLLM, which stops 5 minutes after the last text.
 modal-demo:
 	uv run --locked modal serve scripts/modal/demo.py
 
