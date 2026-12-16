@@ -133,37 +133,52 @@ def check_predictions(split: EvaluationSplit, records: list[dict[str, Any]]) -> 
     return json.loads(settings.pop())
 
 
-def check_training_release(runtime: dict[str, Any], version: str) -> dict[str, Any] | None:
+def check_training_release(
+    runtime: dict[str, Any], version: str, training_release: str | None = None
+) -> dict[str, Any] | None:
     """Verify that a trained model was trained on the release whose test split is scored.
 
     A model with an adapter path, or a model id that is a local directory, is a trained
     artifact: its run directory must hold run.json with data.dataset_version equal to the
-    release version. A Hub model id is the base model and needs no run.json.
+    release version. A Hub model id is the base model and needs no run.json. When run.json
+    is unavailable, such as for an adapter downloaded from the Hub, training_release declares
+    the training release instead; it must equal the release version and is recorded as
+    declared.
 
     Args:
         runtime: Model id, revision and adapter path from the prediction records.
         version: Release version.
+        training_release: Declared release of the training data, used only without run.json.
 
     Returns:
-        The training run directory, status and dataset version, or None for the base model.
+        The training run directory, status, dataset version and whether the version was
+        declared rather than read from run.json, or None for the base model.
     """
     artifact = runtime["adapter_path"] or runtime["model_id"]
     if not runtime["adapter_path"] and not Path(artifact).is_dir():
         return None
     run_file = Path(artifact).parent / "run.json"
-    if not run_file.exists():
-        raise ValueError(f"{artifact} is a trained artifact without {run_file}")
-    run = load_json(run_file)
-    dataset_version = run.get("data", {}).get("dataset_version")
-    if dataset_version != version:
+    is_declared = not run_file.exists()
+    if is_declared and training_release is None:
         raise ValueError(
-            f"{run_file} records dataset_version {dataset_version!r}, release is {version!r}; "
+            f"{artifact} is a trained artifact without {run_file}; supply run.json or declare "
+            "the training release"
+        )
+    run = {} if is_declared else load_json(run_file)
+    dataset_version = (
+        training_release if is_declared else run.get("data", {}).get("dataset_version")
+    )
+    if dataset_version != version:
+        origin = "The declared training release" if is_declared else str(run_file)
+        raise ValueError(
+            f"{origin} records dataset_version {dataset_version!r}, release is {version!r}; "
             "the model may have been trained on this test split"
         )
     return {
-        "run_dir": str(run_file.parent),
+        "run_dir": None if is_declared else str(run_file.parent),
         "status": run.get("status"),
         "dataset_version": dataset_version,
+        "is_declared": is_declared,
     }
 
 
@@ -337,6 +352,7 @@ def run_evaluation(
     should_check_only: bool = False,
     should_overwrite: bool = False,
     config_path: Path | None = None,
+    training_release: str | None = None,
 ) -> dict[str, Any]:
     """Score the predictions of one model on the test split of a release.
 
@@ -356,6 +372,7 @@ def run_evaluation(
         should_check_only: Whether to stop after the checks.
         should_overwrite: Whether to replace an existing output directory.
         config_path: Configuration file recorded in evaluation.json.
+        training_release: Declared training release of a trained model without run.json.
 
     Returns:
         The evaluation record, or the check report with should_check_only.
@@ -371,7 +388,7 @@ def run_evaluation(
     split = load_test_split(release_dir)
     records = read_predictions(predictions_dir)
     model = check_predictions(split, records)
-    training = check_training_release(model["runtime"], split.version)
+    training = check_training_release(model["runtime"], split.version, training_release)
     if should_check_only:
         return {
             "release": split.version,

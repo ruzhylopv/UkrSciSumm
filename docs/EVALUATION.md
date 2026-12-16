@@ -300,6 +300,9 @@ another split. It refuses to score, naming the ids and never their texts, when:
 - the model is a trained artifact (`runtime.adapter_path`, or a local `model_id`
   directory) whose run directory has no `run.json`, or whose `data.dataset_version`
   differs from the release version: such a model may have been trained on this test set.
+  Without `run.json`, as for an adapter downloaded from the Hub, `--training-release`
+  declares the training release; it must equal the release version and `evaluation.json`
+  records it with `"is_declared": true`.
 
 `--check-only` runs these checks and confirms the encoder and tokenizer are cached
 without loading weights. `--metrics` selects a subset, for example lexical metrics on CPU.

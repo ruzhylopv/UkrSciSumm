@@ -1,4 +1,5 @@
-.PHONY: kaggle-push kaggle-status kaggle-pull setup test train train-smoke runs evaluate push hf-login watch jobs jobs-watch
+.PHONY: kaggle-push kaggle-status kaggle-pull setup test train train-smoke runs evaluate push \
+	hf-login watch jobs jobs-watch modal-evaluate modal-score
 
 setup:
 	uv python install
@@ -7,6 +8,29 @@ setup:
 
 test:
 	uv run --locked pytest
+
+# ---- Modal, from a development machine after uv run modal setup (docs/MODAL.md) ----
+
+# Summarize the test split of a release with a Hugging Face LoRA adapter served by vLLM on L40S
+# GPUs and download the run to outputs/modal/. The same line again resumes an interrupted run.
+#   make modal-evaluate RELEASE_DIR=<dir> ADAPTER=<owner>/<repo> SUBFOLDER=checkpoint-448 LIMIT=4
+# Optional: SUBFOLDER, REVISION, GPUS (default 4), WORKERS (per GPU, default 16), LIMIT, NAME.
+modal-evaluate:
+	uv run --locked modal run scripts/modal/inference.py --release-dir $(RELEASE_DIR) \
+		--adapter-repo $(ADAPTER) $(if $(SUBFOLDER),--adapter-subfolder $(SUBFOLDER)) \
+		$(if $(REVISION),--adapter-revision $(REVISION)) $(if $(GPUS),--gpus $(GPUS)) \
+		$(if $(WORKERS),--workers $(WORKERS)) $(if $(LIMIT),--limit $(LIMIT)) \
+		$(if $(NAME),--run-name $(NAME))
+
+# Score a prediction run on one L40S like make evaluate and the Kaggle faithfulness job:
+# ROUGE, chrF++, BERTScore and faithfulness into PREDICTIONS/evaluation and /faithfulness.
+#   make modal-score RELEASE_DIR=<dir> PREDICTIONS=<run dir> TRAINING_RELEASE=chapter-summary-v1
+# Optional: TRAINING_RELEASE for a trained model without run.json, OVERWRITE=1.
+modal-score:
+	uv run --locked modal run scripts/modal/evaluation.py --release-dir $(RELEASE_DIR) \
+		--predictions-dir $(PREDICTIONS) \
+		$(if $(TRAINING_RELEASE),--training-release $(TRAINING_RELEASE)) \
+		$(if $(OVERWRITE),--overwrite)
 
 # ---- Laptop: faithfulness on a free Kaggle GPU, see scripts/kaggle/faithfulness.sh ----
 

@@ -53,6 +53,7 @@ dev = [
     "mdformat-frontmatter>=2.2.0",
     "mdformat-gfm>=1.0.0",
     "mdformat-list-padding",
+    "modal>=1.6.4,<2",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0,<10",
     "ty>=0.0.103",

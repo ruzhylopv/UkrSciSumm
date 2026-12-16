@@ -43,6 +43,10 @@ uv run --no-sync ukrscisumm compare-evaluations --baseline runs/base/evaluation 
   --output-dir .artifacts/jupiter-evaluation/<version>/comparison
 ```
 
+A trained model whose run directory has no `run.json`, such as a Hub adapter, needs
+`--training-release <version>`, recorded as declared in `evaluation.json`. On Modal,
+`make modal-score` runs both scorers on one GPU ([docs/MODAL.md](../../../docs/MODAL.md)).
+
 `--no-sync` keeps the evaluation extra installed; a plain `uv run` syncs the default
 environment and removes it. On JUPITER, scoring runs through the `evaluation` profile of
 `scripts/jupiter/submit.sh` (see `/jupiter-evaluation`).

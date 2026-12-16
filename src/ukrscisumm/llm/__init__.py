@@ -42,8 +42,12 @@ def create_llm(config: ModelConfig) -> LLMBackend:
     Returns:
         The selected backend, requiring an explicit load call before generation.
     """
-    if config.backend != "huggingface":
-        raise ValueError(f"Unsupported backend: {config.backend!r}; supported: huggingface")
-    from ukrscisumm.llm.huggingface import HuggingFaceBackend
+    if config.backend == "huggingface":
+        from ukrscisumm.llm.huggingface import HuggingFaceBackend
 
-    return HuggingFaceBackend(config)
+        return HuggingFaceBackend(config)
+    if config.backend == "openai":
+        from ukrscisumm.llm.openai_compatible import OpenAICompatibleBackend
+
+        return OpenAICompatibleBackend(config)
+    raise ValueError(f"Unsupported backend: {config.backend!r}; supported: huggingface, openai")
