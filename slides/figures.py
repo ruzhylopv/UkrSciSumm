@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 import polars as pl
 from decouple import config
 
-from ukrscisumm.export import extractive_overlap
+from ukrscisumm.export import extractive_fragments
 from ukrscisumm.funnel import build_funnel
 
 logging.basicConfig(
@@ -52,6 +52,8 @@ SPLITS = ["train", "validation", "test"]
 OUTPUT_TOKEN_LIMIT = 8192
 LENGTH_BINS = [150, 400, 800, 1500, 3000]
 LENGTH_LABELS = ["≤150", "151–400", "401–800", "801–1500", "1501–3000", ">3000"]
+MIN_COPIED_WORDS = 8
+SUMMARY_ORDER = ["Reference", *MODELS.values()]
 
 
 def save_figure(figure: go.Figure, name: str) -> None:
@@ -356,6 +358,58 @@ def read_example_scores() -> pl.DataFrame:
     return pl.concat(tables)
 
 
+def draw_median_bars(
+    values: pl.DataFrame,
+    column: str,
+    label: str,
+    title: str,
+    axis_title: str,
+    name: str,
+    value_range: list[float] | None = None,
+) -> pl.DataFrame:
+    """Draw one horizontal bar per summary source at the median of a column, labelled with the
+    rounded median.
+
+    Args:
+        values: One row per summary with `model` and the measured column.
+        column: Column to summarize.
+        label: Polars format string for the bar label, with one placeholder for the median.
+        title: Figure title.
+        axis_title: Value axis title.
+        name: File name without extension.
+        value_range: Fixed value axis range, automatic when omitted.
+
+    Returns:
+        One row per summary source with the median and both quartiles.
+    """
+    summary = (
+        values.group_by("model")
+        .agg(
+            median=pl.col(column).median(),
+            q1=pl.col(column).quantile(0.25),
+            q3=pl.col(column).quantile(0.75),
+        )
+        .with_columns(label=pl.format(label, pl.col("median").round(0).cast(pl.Int64)))
+    )
+    figure = px.bar(
+        summary,
+        x="median",
+        y="model",
+        color="model",
+        orientation="h",
+        text="label",
+        title=title,
+        labels={"median": axis_title, "model": ""},
+        color_discrete_map=MODEL_COLORS,
+        category_orders={"model": SUMMARY_ORDER},
+    )
+    figure.update_traces(textposition="outside", textfont_size=26, cliponaxis=False)
+    figure.update_layout(showlegend=False)
+    figure.update_xaxes(range=value_range)
+    save_figure(figure, name)
+    return summary
+
+
 def draw_lengths(scores: pl.DataFrame, numbers: dict[str, Any]) -> None:
     """Draw the summary length distributions of the reference and both models, and the share of
     supported sentences by summary length.
@@ -374,21 +428,14 @@ def draw_lengths(scores: pl.DataFrame, numbers: dict[str, Any]) -> None:
     numbers["capped_outputs"] = dict(
         scores.group_by("model").agg(pl.col("is_capped").sum()).sort("model").iter_rows()
     )
-    figure = px.box(
-        lengths,
-        x="words",
-        y="model",
-        color="model",
-        orientation="h",
-        log_x=True,
-        points=False,
-        title="Summary length in words (507 test chapters)",
-        labels={"words": "Words (log scale)", "model": ""},
-        color_discrete_map=MODEL_COLORS,
-        category_orders={"model": ["Reference", *MODELS.values()]},
+    draw_median_bars(
+        lengths.with_columns(pl.col("words").cast(pl.Float64)),
+        "words",
+        "{}",
+        "Median summary length in words (507 test chapters)",
+        "Words",
+        "lengths",
     )
-    figure.update_layout(showlegend=False)
-    save_figure(figure, "lengths")
     binned = (
         scores.with_columns(
             length=pl.col("prediction_words").bin_intervals(
@@ -427,13 +474,29 @@ def draw_lengths(scores: pl.DataFrame, numbers: dict[str, Any]) -> None:
     save_figure(figure, "length_faithfulness")
 
 
+def copied_share(source: str, summary: str) -> float:
+    """Measure the share of summary tokens inside passages of at least MIN_COPIED_WORDS tokens
+    copied verbatim from the source.
+
+    Args:
+        source: Source chapter.
+        summary: Summary text.
+
+    Returns:
+        Share between 0 and 1, 0 for an empty summary.
+    """
+    fragments, summary_length = extractive_fragments(source, summary)
+    copied = sum(length for length in fragments if length >= MIN_COPIED_WORDS)
+    return copied / summary_length if summary_length else 0.0
+
+
 def draw_copying(scores: pl.DataFrame, numbers: dict[str, Any]) -> None:
     """Draw how much of each summary is copied from its source chapter, and the faithfulness of
     the LoRA summaries by how much they copy.
 
     Args:
         scores: Rows from read_example_scores.
-        numbers: Collected slide numbers, updated in place with densities and copy quartiles.
+        numbers: Collected slide numbers, updated in place with copied shares and quartiles.
     """
     sources = dict(
         read_jsonl(RELEASE_RESULTS / "test" / "requests.jsonl").select("id", "text").iter_rows()
@@ -449,42 +512,32 @@ def draw_copying(scores: pl.DataFrame, numbers: dict[str, Any]) -> None:
         )
     copying = pl.DataFrame(
         [
-            {"model": label, "id": example_id, "coverage": coverage, "density": density}
+            {"model": label, "id": example_id, "copied": copied_share(sources[example_id], text)}
             for label, table in texts.items()
             for example_id, text in table.iter_rows()
-            for coverage, density in [extractive_overlap(sources[example_id], text)]
         ]
     )
-    numbers["extractive_median"] = {
-        model: {"coverage": coverage, "density": density}
-        for model, coverage, density in copying.group_by("model")
-        .agg(pl.col("coverage").median(), pl.col("density").median())
-        .sort("model")
-        .iter_rows()
-    }
-    figure = px.box(
-        copying.filter(pl.col("density") > 0),
-        x="density",
-        y="model",
-        color="model",
-        orientation="h",
-        log_x=True,
-        points=False,
-        title="How much is copied from the source chapter (extractive fragment density)",
-        labels={"density": "Mean squared copied fragment length per word (log scale)", "model": ""},
-        color_discrete_map=MODEL_COLORS,
-        category_orders={"model": ["Reference", *MODELS.values()]},
+    summary = draw_median_bars(
+        copying.with_columns(pl.col("copied") * 100),
+        "copied",
+        "{}%",
+        f"Words copied verbatim from the chapter in passages of {MIN_COPIED_WORDS}+ words",
+        "Median share of summary words copied, %",
+        "copying",
+        [0, 100],
     )
-    figure.update_layout(showlegend=False)
-    save_figure(figure, "copying")
+    numbers["median_copied_share"] = {
+        model: round(median / 100, 3)
+        for model, median in summary.select("model", "median").iter_rows()
+    }
     quartiles = (
         copying.filter(pl.col("model") == MODELS["lora"])
         .join(scores.filter(pl.col("model") == MODELS["lora"]), on=["id", "model"])
-        .with_columns(quartile=(pl.col("density").rank("ordinal") - 1) * 4 // pl.len() + 1)
+        .with_columns(quartile=(pl.col("copied").rank("ordinal") - 1) * 4 // pl.len() + 1)
         .group_by("quartile")
         .agg(
             examples=pl.len(),
-            median_density=pl.col("density").median(),
+            median_copied=pl.col("copied").median(),
             supported=pl.col("entailment_supported_share").mean(),
             contradicted=pl.col("entailment_contradicted_share").mean(),
         )
@@ -492,10 +545,12 @@ def draw_copying(scores: pl.DataFrame, numbers: dict[str, Any]) -> None:
     )
     numbers["lora_by_copy_quartile"] = quartiles.to_dicts()
     shares = quartiles.unpivot(
-        ["supported", "contradicted"], index=["quartile", "median_density"], variable_name="label"
+        ["supported", "contradicted"], index=["quartile", "median_copied"], variable_name="label"
     ).with_columns(
         quartile_label=pl.format(
-            "Q{} (density {})", pl.col("quartile"), pl.col("median_density").round(0).cast(pl.Int64)
+            "Q{} ({}% copied)",
+            pl.col("quartile"),
+            (pl.col("median_copied") * 100).round(0).cast(pl.Int64),
         ),
         label=pl.col("label").replace_strict(
             {"supported": "Supported sentences", "contradicted": "Contradicted sentences"}
@@ -509,9 +564,9 @@ def draw_copying(scores: pl.DataFrame, numbers: dict[str, Any]) -> None:
         color="label",
         barmode="group",
         text="text",
-        title="LoRA summaries by how much they copy: entailment labels barely change",
+        title="LoRA summaries copied almost verbatim still get many contradicted labels",
         labels={
-            "quartile_label": "Copy density quartile of LoRA summaries (Q4 copies the most)",
+            "quartile_label": "Quartile of LoRA summaries by copied share (Q4 copies the most)",
             "value": "Share of summary sentences",
             "label": "Entailment label",
         },

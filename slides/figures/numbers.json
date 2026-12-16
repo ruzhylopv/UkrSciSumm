@@ -13,14 +13,14 @@
  "quarantined": 1087,
  "benchmark_examples": {
   "Annotation ← dissertation test": 364,
-  "Annotation ← dissertation validation": 364,
   "Annotation ← dissertation train": 3238,
+  "Annotation ← dissertation validation": 364,
   "Chapter summary ← chapter test": 511,
-  "Chapter summary ← chapter validation": 524,
   "Chapter summary ← chapter train": 4123,
+  "Chapter summary ← chapter validation": 524,
   "Conclusions ← conclusions test": 939,
-  "Conclusions ← conclusions validation": 908,
-  "Conclusions ← conclusions train": 7382
+  "Conclusions ← conclusions train": 7382,
+  "Conclusions ← conclusions validation": 908
  },
  "median_compression": {
   "annotation": 48.596800807434235,
@@ -230,48 +230,39 @@
    "label": "n=106"
   }
  ],
- "extractive_median": {
-  "Baseline Lapa": {
-   "coverage": 0.9604989604989606,
-   "density": 5.611111111111111
-  },
-  "Lapa + LoRA": {
-   "coverage": 0.9937467430953622,
-   "density": 95.6004309312904
-  },
-  "Reference": {
-   "coverage": 0.9364406779661016,
-   "density": 12.095846645367413
-  }
+ "median_copied_share": {
+  "Reference": 0.452,
+  "Baseline Lapa": 0.292,
+  "Lapa + LoRA": 0.95
  },
  "lora_by_copy_quartile": [
   {
    "quartile": 1,
    "examples": 127,
-   "median_density": 32.973684210526315,
-   "supported": 0.6592320775158398,
-   "contradicted": 0.12883881519904042
+   "median_copied": 0.7924528301886793,
+   "supported": 0.7190480281110149,
+   "contradicted": 0.08573756856407395
   },
   {
    "quartile": 2,
    "examples": 127,
-   "median_density": 73.60021124900977,
-   "supported": 0.6687405789740593,
-   "contradicted": 0.17875616486073204
+   "median_copied": 0.9243636363636364,
+   "supported": 0.6775916314172841,
+   "contradicted": 0.15607019075783435
   },
   {
    "quartile": 3,
    "examples": 127,
-   "median_density": 125.20348837209302,
-   "supported": 0.6806512486043226,
-   "contradicted": 0.1604162633253176
+   "median_copied": 0.9652114597544338,
+   "supported": 0.654704113529831,
+   "contradicted": 0.18547958359697794
   },
   {
    "quartile": 4,
    "examples": 126,
-   "median_density": 291.82576680029473,
-   "supported": 0.7176791793778536,
-   "contradicted": 0.12957368981158543
+   "median_copied": 0.9853325455261643,
+   "supported": 0.6746202648428032,
+   "contradicted": 0.17062079583704481
   }
  ]
 }

@@ -17,7 +17,7 @@ from ukrscisumm.align import (
     serialize_span,
 )
 from ukrscisumm.document import Document
-from ukrscisumm.export import extractive_overlap, run_export, text_analytics
+from ukrscisumm.export import extractive_fragments, extractive_overlap, run_export, text_analytics
 from ukrscisumm.licenses import run_licenses
 from ukrscisumm.matching import run_pairing
 from ukrscisumm.models import Autoreferat, Dissertation, Span
@@ -260,6 +260,12 @@ def test_extractive_overlap_of_a_copied_and_a_new_target() -> None:
     assert extractive_overlap(source, "метод дав добрий результат") == (1.0, 4.0)
     assert extractive_overlap(source, "зовсім інший текст") == (0.0, 0.0)
     assert extractive_overlap(source, "") == (None, None)
+
+
+def test_extractive_fragments_mark_copied_runs_and_new_tokens() -> None:
+    source = "метод дав добрий результат у першому розділі"
+    assert extractive_fragments(source, "новий метод дав добрий результат") == ([0, 4], 5)
+    assert extractive_fragments(source, "") == ([], 0)
 
 
 def test_the_export_has_text_only_in_the_benchmark_and_splits_match_pairs(

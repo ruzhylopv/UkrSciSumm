@@ -25,22 +25,20 @@ LICENSE_COLUMNS = ("dissertation_license_id", "autoreferat_license_id", *FLAGS)
 TASKS = ("chapter_summary", "conclusions", "annotation")
 
 
-def extractive_overlap(source: str, target: str) -> tuple[float | None, float | None]:
-    """Measure how much of a target is copied from its source with the greedy extractive
-    fragments of Grusky et al.: coverage is the share of target tokens inside a fragment, density
-    the mean squared fragment length per target token.
+def extractive_fragments(source: str, target: str) -> tuple[list[int], int]:
+    """Split a target into the greedy extractive fragments of Grusky et al.: walking the target,
+    take the longest token sequence that also occurs in the source.
 
     Args:
         source: Source text.
         target: Target text.
 
     Returns:
-        (coverage, density), None for an empty target.
+        The fragment lengths in tokens, in target order, with 0 for each target token absent
+        from the source, and the number of target tokens.
     """
     source_tokens = TOKEN.findall(source.lower())
     target_tokens = TOKEN.findall(target.lower())
-    if not target_tokens:
-        return None, None
     positions: dict[str, list[int]] = defaultdict(list)
     for index, token in enumerate(source_tokens):
         positions[token].append(index)
@@ -59,9 +57,27 @@ def extractive_overlap(source: str, target: str) -> tuple[float | None, float | 
             longest = max(longest, length)
         fragments.append(longest)
         i += max(longest, 1)
+    return fragments, len(target_tokens)
+
+
+def extractive_overlap(source: str, target: str) -> tuple[float | None, float | None]:
+    """Measure how much of a target is copied from its source with the greedy extractive
+    fragments of Grusky et al.: coverage is the share of target tokens inside a fragment, density
+    the mean squared fragment length per target token.
+
+    Args:
+        source: Source text.
+        target: Target text.
+
+    Returns:
+        (coverage, density), None for an empty target.
+    """
+    fragments, target_length = extractive_fragments(source, target)
+    if not target_length:
+        return None, None
     return (
-        sum(fragments) / len(target_tokens),
-        sum(length * length for length in fragments) / len(target_tokens),
+        sum(fragments) / target_length,
+        sum(length * length for length in fragments) / target_length,
     )
 
 

@@ -176,25 +176,27 @@ Notes (30 s): By the NLI check the picture flips: supported sentences drop from 
 
 ### 9. Example
 
-Visual: one example in four columns: source chapter (truncated), reference (autoreferat summary), baseline, LoRA. Pick the id in the local example picker (`.artifacts/example-picker/`, see its report). Show the first lines of each in Ukrainian with a one line English gloss under each column header, and the word counts.
+Visual: `e-bc1d81be72f4` (physics and mathematics, chapter 1) in four columns: source chapter, author's summary, baseline, LoRA, with the opening lines in Ukrainian. The source column ends on the chapter's own «Висновки до розділу 1»; the passage LoRA copies from it is in red in both the source and LoRA columns.
 
-Notes (40 s): The baseline writes a short generic paragraph. LoRA writes a summary of the same length and structure as the reference.
+On the slide: «How often: 272 of 507 test chapters end with their own conclusions. There a median 75% of the LoRA summary is copied from them (authors: 6%), and 151 LoRA summaries take over half their text from them.»
+
+Notes (40 s): The baseline writes a short paraphrase. LoRA finds the chapter's own conclusions and copies them almost verbatim, 99% of its words here. The authors write their summaries separately and copy only 6% from that section. This is a shortcut in the input, not train and test leakage: the test chapters were never trained on. Numbers come from copied spans of 8 or more words matched against the conclusions heading, so chapters with an unusual heading count as having none.
 
 ### 10. What did LoRA learn
 
 Visuals: `figures/lengths.svg`, `figures/copying.svg`.
 
-On the slide: «Median length: reference 773 words · baseline 128 · LoRA 800» and «LoRA copies long passages: median copy density 96 vs 12 for the reference».
+On the slide: «Median length: reference 773 words · baseline 128 · LoRA 800» and «LoRA copies long passages: a median 95% of its words come from verbatim runs of 8+ words, against 45% for the reference and 29% for the baseline».
 
-Notes (35 s): Two things. First, length: the baseline writes six times less than the reference, LoRA matches it. Second, style: LoRA copies long verbatim passages from the chapter, much more than the human authors do. Part of the ROUGE gain is copying.
+Notes (35 s): Two things. First, length: the baseline writes six times less than the reference, LoRA matches it. Second, style: LoRA copies long verbatim passages from the chapter, much more than the human authors do: almost the whole summary is lifted in runs of eight or more words. Part of the ROUGE gain is copying.
 
 ### 11. Can we trust the NLI metric
 
 Visual: `figures/copying_faithfulness.svg`.
 
-On the slide: «Copied text cannot contradict its source, yet the NLI model labels 13% of sentences in the most copied LoRA summaries as contradicted».
+On the slide: «Copied text cannot contradict its source, yet the NLI model labels 17% of sentences in the most copied LoRA summaries (99% copied) as contradicted».
 
-Notes (35 s): We split the LoRA summaries into quarters by how much they copy. Even the quarter that is almost entirely verbatim gets only 72% supported and 13% contradicted. So the entailment model most likely mislabels a large share of correct sentences on long scientific Ukrainian text, and the faithfulness drop on the previous slide is at least partly a metric artifact. Shorter summaries also score higher (backup B3), which flatters the short baseline.
+Notes (35 s): We split the LoRA summaries into quarters by the share of words copied verbatim, from 79% in the first to 99% in the last. The contradicted share does not fall as copying grows: 9% in the first quarter, 16 to 19% in the others, and 17% in the quarter that is 99% verbatim, with only 67% supported. So the entailment model most likely mislabels a large share of correct sentences on long scientific Ukrainian text, and the faithfulness drop on the previous slide is at least partly a metric artifact. Shorter summaries also score higher (backup B3), which flatters the short baseline.
 
 ### 12. Limitations
 
@@ -202,22 +204,23 @@ On the slide:
 
 - JUPITER was largely unavailable: a smoke run waited 1 to 2 days, then full runs failed with OOM and other errors
 - LoRA stopped at 0.88 of 2 planned epochs; Full SFT was not trained
-- Baseline and LoRA were generated with different engines (Transformers vs vLLM)
-- One reference per chapter; the faithfulness metric is not validated for this domain
+- 272 of 507 chapters contain their own conclusions, which LoRA copies; inputs should exclude them
+- Baseline and LoRA came from different engines (Transformers vs vLLM)
+- One reference per chapter; the NLI check is not validated for this domain
 - 73 LoRA and 45 baseline outputs hit the 8,192 token limit
 
-Notes (30 s): Read the first two, mention the rest briefly.
+Notes (30 s): Read the first three, mention the rest briefly.
 
 ### 13. Conclusions and next steps
 
 On the slide:
 
-- To our knowledge, the first benchmark of Ukrainian scientific summarization: 18,353 examples, three tasks, splits grouped by author
-- LoRA on 0.53% of the weights learns length and structure: ROUGE-1 0.18 to 0.45
-- Faithfulness metrics need calibration before they can rank models
-- Next: finish training and Full SFT, a vLLM baseline, calibrate NLI on references and copied sentences, LLM as a judge and FActScore
+- To our knowledge, the first benchmark of Ukrainian scientific summarization: 18,353 examples, three tasks
+- LoRA (0.53% of weights) matches reference length: ROUGE-1 0.18 → 0.45
+- Part of the gain is a shortcut: LoRA copies the chapter's own conclusions (ROUGE-1 0.49 with them, 0.40 without)
+- Next: drop chapter conclusions from inputs, retrain with Full SFT, calibrate faithfulness metrics
 
-Notes (30 s): Close on the benchmark as the main contribution and the metric question as the open problem.
+Notes (30 s): Close on the benchmark as the main contribution. LoRA still beats the baseline on chapters without their own conclusions (0.40 vs 0.18), so the gain is real but inflated by the shortcut.
 
 ### B3. Faithfulness by summary length
 
