@@ -40,6 +40,7 @@ from ukrscisumm.prefilter import run_prefilter
 from ukrscisumm.release import (
     build_dataset_release,
     load_token_counters,
+    write_examples_within_length,
     write_longest_examples,
 )
 from ukrscisumm.repositories import filter_repositories
@@ -486,6 +487,32 @@ def training_runs(
         tbl_hide_column_data_types=True,
     ):
         typer.echo(summarize_training_runs(runs_dir))
+
+
+@app.command("limit-examples")
+def limit_examples(
+    release_dir: Annotated[Path, typer.Argument(help="Dataset release directory.")],
+    output_dir: Annotated[Path, typer.Option(help="Destination of the two split files.")],
+    training_config: Annotated[
+        Path, typer.Option(help="Training TOML whose max_seq_length and prompt_version apply.")
+    ] = CONFIG
+    / "full_sft.toml",
+    model_config: Annotated[
+        Path, typer.Option(help="Model TOML whose tokenizer counts tokens.")
+    ] = CONFIG
+    / "lapa.toml",
+    local_files_only: Annotated[bool, typer.Option(help="Load only the cached tokenizer.")] = False,
+) -> None:
+    """Copy the train and validation examples of a release that fit a shorter max_seq_length."""
+    training = load_training_config(training_config).training
+    report = write_examples_within_length(
+        release_dir,
+        output_dir,
+        training.prompt_version,
+        load_token_counters(model_config, local_files_only)[1],
+        training.max_seq_length,
+    )
+    typer.echo(json.dumps(report, indent=2))
 
 
 @app.command("longest-examples")

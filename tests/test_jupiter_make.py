@@ -21,7 +21,9 @@ def cluster(tmp_path: Path) -> dict[str, str]:
     for name, body in FAKE_COMMANDS.items():
         (commands / name).write_text(f"#!/bin/bash\n{body}\n")
         (commands / name).chmod(0o755)
-    (tmp_path / "work" / "data" / "chapter-summary-v1").mkdir(parents=True)
+    release = tmp_path / "work" / "data" / "chapter-summary-v1"
+    release.mkdir(parents=True)
+    (release / "manifest.json").write_text('{\n  "max_sequence_tokens": 65536\n}')
     return {
         "PATH": f"{commands}{os.pathsep}/usr/bin{os.pathsep}/bin",
         "HOME": str(tmp_path / "home"),
@@ -56,8 +58,12 @@ def read_calls(cluster: dict[str, str], command: str) -> list[str]:
 def test_train_preflights_and_submits_with_derived_settings(cluster: dict[str, str]) -> None:
     result = run_make(cluster, "train", "METHOD=full", "STEPS=400")
     assert result.returncode == 0, result.stderr
-    assert "--check-only" in read_calls(cluster, "uv")[0]
+    limit, preflight = read_calls(cluster, "uv")
+    assert "limit-examples" in limit
+    assert "--check-only" in preflight
     [submission] = read_calls(cluster, "sbatch")
+    assert "chapter-summary-v1-max45056/train.jsonl" in submission
+    assert "--dataset-version chapter-summary-v1 " in submission
     name = "full-chapter-summary-v1-400steps"
     for expected in (
         "--account=budget",
@@ -76,6 +82,7 @@ def test_dry_run_submits_nothing_and_steps_default_to_the_config(cluster: dict[s
     result = run_make(cluster, "train", "METHOD=lora", "DRY_RUN=1")
     assert result.returncode == 0, result.stderr
     assert "--max-steps 100" in result.stdout
+    assert "data/chapter-summary-v1/train.jsonl" in result.stdout
     assert "train_sft.sbatch ddp" in result.stdout
     assert read_calls(cluster, "sbatch") == []
 
@@ -103,9 +110,9 @@ def test_second_job_for_an_active_run_is_refused(cluster: dict[str, str]) -> Non
 
 def test_smoke_selects_the_longest_examples_once(cluster: dict[str, str]) -> None:
     run_make(cluster, "train-smoke", "METHOD=full")
-    assert "longest-examples" in read_calls(cluster, "uv")[0]
+    assert "longest-examples" in read_calls(cluster, "uv")[1]
     [submission] = read_calls(cluster, "sbatch")
-    smoke_data = Path(cluster["UKRSCISUMM_WORK"]) / "data" / "smoke-chapter-summary-v1"
+    smoke_data = Path(cluster["UKRSCISUMM_WORK"]) / "data" / "smoke-chapter-summary-v1-max45056"
     assert f"--train-data {smoke_data}/train.jsonl" in submission
     assert "--max-steps 4" in submission
     assert "--time=01:00:00" in submission
@@ -192,6 +199,20 @@ def test_evaluate_uses_a_saved_checkpoint_without_waiting(cluster: dict[str, str
     assert f"--adapter-path {run}/checkpoint-512" in summaries
     assert "--dependency" not in summaries
     assert "--check-only" in read_calls(cluster, "uv")[0]
+
+
+def test_evaluate_can_start_a_checkpoint_before_the_training_ends(
+    cluster: dict[str, str],
+) -> None:
+    run = "lora-chapter-summary-v1-1024steps"
+    active = cluster | {"ACTIVE_JOB": "77", "ACTIVE_NAME": run}
+    result = run_make(active, "evaluate", f"RUN={run}", "CHECKPOINT=512", "BEGIN=now")
+    assert result.returncode == 0, result.stderr
+    summaries, scores = read_calls(cluster, "sbatch")
+    assert "--begin=now" in summaries
+    assert "--dependency" not in summaries
+    assert f"{run}/checkpoint-512" in summaries
+    assert "--dependency=afterok:4242" in scores
 
 
 def test_evaluate_only_scores_complete_summaries_and_resumes_others(

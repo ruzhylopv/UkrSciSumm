@@ -33,8 +33,13 @@ def test_repository_configurations_share_everything_but_the_method() -> None:
     assert (lora.training.method, full.training.method) == ("lora", "full")
     assert lora.lora == AdapterConfig()
     assert lora.training.learning_rate > full.training.learning_rate
-    for name in ("prompt_version", "max_seq_length", "seed", "bf16", "max_steps"):
+    for name in ("prompt_version", "seed", "bf16", "max_steps"):
         assert getattr(lora.training, name) == getattr(full.training, name)
+    assert (lora.training.max_seq_length, full.training.max_seq_length) == (65536, 45056)
+    assert (lora.training.activation_offloading, full.training.activation_offloading) == (
+        False,
+        True,
+    )
     assert set(lora.to_dict()) == {"model", "lora", "training"}
     assert set(full.to_dict()) == {"model", "training"}
     assert "device" not in full.to_dict()["model"]

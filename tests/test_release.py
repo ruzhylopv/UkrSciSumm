@@ -14,6 +14,7 @@ from ukrscisumm.release import (
     VALIDATION_FILE,
     build_dataset_release,
     load_test_split,
+    write_examples_within_length,
     write_longest_examples,
 )
 from ukrscisumm.settings import load_settings
@@ -294,3 +295,23 @@ def test_longest_examples_are_ranked_by_sequence_tokens(tmp_path: Path) -> None:
     assert list(selected[TRAIN_FILE])[0] == "e-tokens"
     assert len(selected[TRAIN_FILE]) == 2
     assert read_jsonl(tmp_path / "smoke" / VALIDATION_FILE) == [rows[1]]
+
+
+def test_length_limit_keeps_release_order_and_reports_excluded_ids(tmp_path: Path) -> None:
+    release_dir = tmp_path / "release"
+    release_dir.mkdir()
+    rows = [
+        {"example_id": "e-2", "source": "а б", "summary": "в"},
+        {"example_id": "e-long", "source": " ".join("абвгґдеєжз"), "summary": "и"},
+        {"example_id": "e-1", "source": "а", "summary": "б"},
+    ]
+    for name in (TRAIN_FILE, VALIDATION_FILE):
+        (release_dir / name).write_text(
+            "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8"
+        )
+    limit = count_sequence_words(["а б"], ["в"], PROMPT_VERSION)[0]
+    report = write_examples_within_length(
+        release_dir, tmp_path / "limited", PROMPT_VERSION, count_sequence_words, limit
+    )
+    assert read_jsonl(tmp_path / "limited" / TRAIN_FILE) == [rows[0], rows[2]]
+    assert report[VALIDATION_FILE] == {"kept": 2, "excluded_ids": ["e-long"]}
