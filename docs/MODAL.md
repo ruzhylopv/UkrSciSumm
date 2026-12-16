@@ -19,8 +19,8 @@ Face Hub on Modal L40S GPUs (48 GB, native bf16). It does what `scripts/jupiter/
 does for predictions on JUPITER, with the same records: each container serves the base
 model and adapter with vLLM, and its workers run `run_inference_shard` for one shard each
 through the `openai` backend of `ukrscisumm.llm`, so the server batches their requests.
-`merge_inference_shards` writes `summaries.jsonl` and `summaries.report.json`. Scoring is
-not part of it.
+`merge_inference_shards` writes `summaries.jsonl` and `summaries.report.json`.
+`scripts/modal/evaluation.py` scores a prediction run (see [Scoring](#scoring)).
 
 vLLM and the Transformers backend on JUPITER both decode greedily with the checkpoint's stop
 tokens, but their kernels differ, so outputs can differ in places. Compare models whose
@@ -79,12 +79,42 @@ options. Defaults follow `evaluate.sh`: `--prompt-version example-uk-section-sum
 The default run name is `test-<release>-<adapter>[-<subfolder>][-first<limit>]`. Size a
 full run from the `elapsed_seconds` of the smoke records.
 
-## Scoring later
+## Scoring
 
-`ukrscisumm evaluate` reads the downloaded run directory like a JUPITER prediction run. Its
-training release check expects `run.json` of the training run in the parent directory of
-`adapter_path`, which `scripts/jupiter/push.sh` does not upload, so predictions made from a
-Hub adapter are refused until that provenance is supplied.
+`scripts/modal/evaluation.py` scores one prediction run on one L40S, as
+`scripts/jupiter/evaluation.sbatch` and the Kaggle faithfulness kernel do. Its container calls
+the functions behind `ukrscisumm evaluate` (ROUGE-1/2/L, chrF++, BERTScore) and
+`ukrscisumm evaluate-faithfulness` (numbers, NLI entailment) unchanged, with every metric and
+every check of [docs/EVALUATION.md](EVALUATION.md). The image is built from the `evaluation`
+extra.
+
+```bash
+make modal-score RELEASE_DIR=<release dir> PREDICTIONS=<prediction run> \
+  TRAINING_RELEASE=chapter-summary-v1
+```
+
+01. Upload `manifest.json`, `test/requests.jsonl` and `test/references.jsonl` of the release,
+    and `summaries.jsonl` of the run, each set under its SHA-256 on the `ukrscisumm-inference`
+    volume (`releases/<release>/<prefix>/`, `scoring/<run name>/<prefix>/`).
+02. Run `run_evaluation` and then `run_faithfulness`. The encoder and the NLI model are
+    downloaded at the revisions of `config/evaluation.toml` and `config/faithfulness.toml`
+    into the `ukrscisumm-hf-cache` volume on first use. The NLI model runs on CUDA with batch
+    size 32, like the Kaggle kernel; device and batch size are outside the configuration
+    hash, so its scores compare with CPU runs.
+03. Download `evaluation/` and `faithfulness/` into the local prediction run and write
+    `modal-evaluation.json` there: launcher, volume paths, the summaries digest, the declared
+    training release and the local Git revision, which the container cannot see (the
+    `code` fields of `evaluation.json` and `faithfulness.json` are null).
+
+An existing local `evaluation/` or `faithfulness/` is refused without `OVERWRITE=1`. On the
+volume, a finished output directory is kept, so the same command again only runs what is
+missing; `OVERWRITE=1` scores again.
+
+The training release check expects `run.json` of the training run in the parent directory of
+`adapter_path`. Predictions made from a Hub adapter have none, because
+`scripts/jupiter/push.sh` does not upload it; `TRAINING_RELEASE` (`--training-release` of
+`ukrscisumm evaluate`) declares the release instead. It must equal the scored release and is
+recorded as `"is_declared": true` in `model.training`, which the faithfulness record reuses.
 
 Uploading the test requests sends copyrighted source text to Modal; the downloaded
 summaries stay out of `.artifacts/` and Git.

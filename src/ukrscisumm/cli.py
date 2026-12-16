@@ -622,6 +622,13 @@ def evaluate(
         ),
     ] = False,
     overwrite: Annotated[bool, typer.Option(help="Replace an existing output directory.")] = False,
+    training_release: Annotated[
+        str | None,
+        typer.Option(
+            help="Release a trained model was trained on, declared when its run directory "
+            "has no run.json, such as for a Hub adapter; recorded as declared."
+        ),
+    ] = None,
 ) -> None:
     """Score one model's predictions on the test split of a dataset release with lemmatized
     ROUGE, chrF++ and BERTScore, with clustered bootstrap intervals and no text in the
@@ -638,6 +645,7 @@ def evaluate(
         check_only,
         overwrite,
         config_path,
+        training_release,
     )
     if check_only:
         typer.echo(json.dumps(result, ensure_ascii=False, indent=2))

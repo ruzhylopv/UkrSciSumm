@@ -1,5 +1,5 @@
 .PHONY: kaggle-push kaggle-status kaggle-pull setup test train train-smoke runs evaluate push \
-	hf-login watch jobs jobs-watch modal-evaluate
+	hf-login watch jobs jobs-watch modal-evaluate modal-score
 
 setup:
 	uv python install
@@ -22,6 +22,15 @@ modal-evaluate:
 		$(if $(WORKERS),--workers $(WORKERS)) $(if $(LIMIT),--limit $(LIMIT)) \
 		$(if $(NAME),--run-name $(NAME))
 
+# Score a prediction run on one L40S like make evaluate and the Kaggle faithfulness job:
+# ROUGE, chrF++, BERTScore and faithfulness into PREDICTIONS/evaluation and /faithfulness.
+#   make modal-score RELEASE_DIR=<dir> PREDICTIONS=<run dir> TRAINING_RELEASE=chapter-summary-v1
+# Optional: TRAINING_RELEASE for a trained model without run.json, OVERWRITE=1.
+modal-score:
+	uv run --locked modal run scripts/modal/evaluation.py --release-dir $(RELEASE_DIR) \
+		--predictions-dir $(PREDICTIONS) \
+		$(if $(TRAINING_RELEASE),--training-release $(TRAINING_RELEASE)) \
+		$(if $(OVERWRITE),--overwrite)
 
 # ---- Laptop: faithfulness on a free Kaggle GPU, see scripts/kaggle/faithfulness.sh ----
 

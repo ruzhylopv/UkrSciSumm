@@ -132,13 +132,23 @@ def test_trained_model_must_come_from_the_same_release(
     )
     with pytest.raises(ValueError, match="without .*run.json"):
         evaluate(release, predictions)
+    with pytest.raises(ValueError, match="declared training release .*'v-old', release is"):
+        evaluate(release, predictions, training_release="v-old")
+    declared = evaluate(release, predictions, training_release="v-test")["model"]["training"]
+    assert declared == {
+        "run_dir": None,
+        "status": None,
+        "dataset_version": "v-test",
+        "is_declared": True,
+    }
     run_file = adapter.parent / "run.json"
     run_file.write_text(json.dumps({"status": "completed", "data": {"dataset_version": "v-old"}}))
     with pytest.raises(ValueError, match="'v-old', release is 'v-test'"):
-        evaluate(release, predictions)
+        evaluate(release, predictions, should_overwrite=True, training_release="v-test")
     run_file.write_text(json.dumps({"status": "completed", "data": {"dataset_version": "v-test"}}))
-    record = evaluate(release, predictions)
+    record = evaluate(release, predictions, should_overwrite=True)
     assert record["model"]["training"]["dataset_version"] == "v-test"
+    assert record["model"]["training"]["is_declared"] is False
 
 
 def test_full_sft_directory_is_a_trained_model(
