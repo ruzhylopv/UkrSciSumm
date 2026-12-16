@@ -1,0 +1,17 @@
+[entailment]
+model_id = "MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7"
+revision = "b5113eb38ab63efdd7f280f8c144ea8b13f978ce"
+max_length = 512
+chunk_tokens = 400
+chunk_overlap_sentences = 1
+top_chunks = 3
+min_sentence_words = 3
+max_sentence_tokens = 256
+threshold = 0.5
+device = "cpu"
+batch_size = 16
+
+[bootstrap]
+resamples = 1000
+seed = 2026
+confidence = 0.95
