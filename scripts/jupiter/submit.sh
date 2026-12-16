@@ -25,6 +25,7 @@ Options:
   --nodes N           nodes for inference-batch (training uses exactly one node)
   --job-name NAME     Slurm job name, also the log file prefix
   --dependency SPEC   afterok:JOBID or afterany:JOBID, for example a resume chain
+  --begin TIME        earliest start, such as now, now+3hours or 2026-12-16T21:00
   --skip-preflight    do not run the login-node preflight
   --submit            submit the printed command
 
@@ -57,6 +58,7 @@ nodes=1
 is_devel=false
 job_name=
 dependency=
+begin=
 should_preflight=true
 should_submit=false
 while (($#)); do
@@ -67,6 +69,7 @@ while (($#)); do
         --nodes) nodes=${2:?--nodes needs a value}; shift 2 ;;
         --job-name) job_name=${2:?--job-name needs a value}; shift 2 ;;
         --dependency) dependency=${2:?--dependency needs a value}; shift 2 ;;
+        --begin) begin=${2:?--begin needs a value}; shift 2 ;;
         --skip-preflight) should_preflight=false; shift ;;
         --submit) should_submit=true; shift ;;
         --) shift; break ;;
@@ -164,6 +167,7 @@ $is_devel && command+=(--reservation=develbooster)
 [[ -n $tasks_per_node ]] && command+=(--ntasks-per-node="$tasks_per_node" --gres="gpu:gh200:$tasks_per_node")
 [[ -n $job_name ]] && command+=(--job-name="$job_name")
 [[ -n $dependency ]] && command+=(--dependency="$dependency")
+[[ -n $begin ]] && command+=(--begin="$begin")
 command+=("scripts/jupiter/$script")
 [[ -n $launcher ]] && command+=("$launcher")
 command+=("${job_arguments[@]}")

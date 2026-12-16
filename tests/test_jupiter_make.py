@@ -201,6 +201,20 @@ def test_evaluate_uses_a_saved_checkpoint_without_waiting(cluster: dict[str, str
     assert "--check-only" in read_calls(cluster, "uv")[0]
 
 
+def test_evaluate_can_start_a_checkpoint_before_the_training_ends(
+    cluster: dict[str, str],
+) -> None:
+    run = "lora-chapter-summary-v1-1024steps"
+    active = cluster | {"ACTIVE_JOB": "77", "ACTIVE_NAME": run}
+    result = run_make(active, "evaluate", f"RUN={run}", "CHECKPOINT=512", "BEGIN=now")
+    assert result.returncode == 0, result.stderr
+    summaries, scores = read_calls(cluster, "sbatch")
+    assert "--begin=now" in summaries
+    assert "--dependency" not in summaries
+    assert f"{run}/checkpoint-512" in summaries
+    assert "--dependency=afterok:4242" in scores
+
+
 def test_evaluate_only_scores_complete_summaries_and_resumes_others(
     cluster: dict[str, str],
 ) -> None:

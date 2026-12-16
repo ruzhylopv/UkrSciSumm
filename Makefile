@@ -30,9 +30,10 @@ runs:
 #   make evaluate RUN=base                                # the original model
 #   make evaluate RUN=full-chapter-summary-v1-512steps    # a run from make runs or make jobs
 #   make evaluate RUN=lora-chapter-summary-v1-1024steps CHECKPOINT=512
-# Optional: TIME=08:00:00, DRY_RUN=1, RELEASE, METHOD, ACCOUNT.
+# Optional: BEGIN=now (do not wait for the training job), TIME=08:00:00, DRY_RUN=1, RELEASE,
+# METHOD, ACCOUNT.
 evaluate:
-	@CHECKPOINT=$(CHECKPOINT) TIME=$(TIME) RELEASE=$(RELEASE) METHOD=$(METHOD) \
+	@CHECKPOINT=$(CHECKPOINT) BEGIN=$(BEGIN) TIME=$(TIME) RELEASE=$(RELEASE) METHOD=$(METHOD) \
 		ACCOUNT=$(ACCOUNT) DRY_RUN=$(DRY_RUN) bash scripts/jupiter/evaluate.sh $(RUN)
 
 # Upload a run's final model, and LoRA checkpoints by step, to a private Hugging Face repository.

@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: make evaluate RUN=<training run>|base [CHECKPOINT=512] [TIME=08:00:00] [DRY_RUN=1]
+Usage: make evaluate RUN=<training run>|base [CHECKPOINT=512] [BEGIN=now] [DRY_RUN=1]
    or: scripts/jupiter/evaluate.sh RUN, with the same settings as variables
 
 Queue two jobs for one model: summaries of the test split (one node, four GPUs), then
@@ -15,6 +15,8 @@ Summaries go to $UKRSCISUMM_RUNS/test-RELEASE-RUN, scores to its evaluation dire
 
   RUN         training run as listed by make runs, or base for the original model
   CHECKPOINT  evaluate this LoRA checkpoint step instead of the final adapter
+  BEGIN       start the summaries at this time instead of after the training job, such as
+              now or now+3hours; they fail if the model is not saved by then
   TIME        wall time limit of the summaries (default 08:00:00)
   RELEASE     dataset release in $UKRSCISUMM_WORK/data (default chapter-summary-v1)
   METHOD      full or lora, needed only for a queued run with an unusual name
@@ -104,8 +106,13 @@ else
         training=$(find_active_job "$run")
         [[ -n $training ]] ||
             fail "$artifact does not exist and no training job named $run is queued or running"
-        echo "$run is still training; its summaries start after job $training succeeds"
-        wait_for=(--dependency "afterok:$training" --skip-preflight)
+        if [[ -n ${BEGIN:-} ]]; then
+            echo "$artifact is not saved yet; its summaries may start from $BEGIN and fail without it"
+            wait_for=(--begin "$BEGIN" --skip-preflight)
+        else
+            echo "$run is still training; its summaries start after job $training succeeds"
+            wait_for=(--dependency "afterok:$training" --skip-preflight)
+        fi
     fi
 fi
 resume=()

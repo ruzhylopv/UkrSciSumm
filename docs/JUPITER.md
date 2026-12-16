@@ -203,7 +203,9 @@ compute nodes have no internet, and works while the job is still training. Detai
 
 `make evaluate` queues the summaries and, after them, the scores, with the prompt and output
 limit of the baseline. `RUN` is a training run or `base`; `CHECKPOINT=<step>` selects a LoRA
-checkpoint. While the model is still training, the jobs wait for it to succeed. Run the same
+checkpoint. While the model is still training, the jobs wait for it to succeed. `BEGIN=now`
+(or a later time such as `now+3hours`) queues them without that wait, for a checkpoint that
+will be saved before the long queue ends; the summaries fail if it is not there yet. Run the same
 line again after a failure: interrupted summaries resume and finished ones are only scored.
 
 ## Submission workflow
