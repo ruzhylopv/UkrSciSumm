@@ -1,5 +1,5 @@
 .PHONY: kaggle-push kaggle-status kaggle-pull setup test train train-smoke runs evaluate push \
-	hf-login watch jobs jobs-watch modal-evaluate modal-score
+	hf-login watch jobs jobs-watch modal-evaluate modal-score slides demo
 
 setup:
 	uv python install
@@ -31,6 +31,18 @@ modal-score:
 		--predictions-dir $(PREDICTIONS) \
 		$(if $(TRAINING_RELEASE),--training-release $(TRAINING_RELEASE)) \
 		$(if $(OVERWRITE),--overwrite)
+
+# ---- Laptop: final presentation (slides/README.md), inputs copied into .artifacts first ----
+
+# Charts and numbers for the slides into slides/figures/.
+slides:
+	uv run --locked --group slides python slides/figures.py
+
+# Build the local results demo into .artifacts/demo-site and serve it on http://127.0.0.1:8000.
+# It shows copyrighted texts: keep it on this machine.
+demo:
+	uv run --locked --group slides python slides/demo/build.py
+	uv run --locked python -m http.server 8000 --bind 127.0.0.1 --directory .artifacts/demo-site
 
 # ---- Laptop: faithfulness on a free Kaggle GPU, see scripts/kaggle/faithfulness.sh ----
 

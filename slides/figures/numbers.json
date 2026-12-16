@@ -1,0 +1,277 @@
+{
+ "funnel": {
+  "Bronze: repository items harvested": 607951,
+  "Bronze: prefilter candidates": 13765,
+  "Bronze: items fetched": 13538,
+  "Silver: dissertations and autoreferats": 10834,
+  "Silver: passed text and identity checks": 9738,
+  "Silver: accepted pairs": 1484,
+  "Silver: aligned pairs": 1471,
+  "Gold: benchmark examples": 18353,
+  "Release: chapter summary examples": 5120
+ },
+ "quarantined": 1087,
+ "benchmark_examples": {
+  "Annotation ← dissertation test": 364,
+  "Annotation ← dissertation validation": 364,
+  "Annotation ← dissertation train": 3238,
+  "Chapter summary ← chapter test": 511,
+  "Chapter summary ← chapter validation": 524,
+  "Chapter summary ← chapter train": 4123,
+  "Conclusions ← conclusions test": 939,
+  "Conclusions ← conclusions validation": 908,
+  "Conclusions ← conclusions train": 7382
+ },
+ "median_compression": {
+  "annotation": 48.596800807434235,
+  "chapter_summary": 13.937592019263846,
+  "conclusions": 1.0
+ },
+ "relevance": {
+  "Baseline Lapa ROUGE-1 F1": [
+   0.18088588901882197,
+   0.16989510991256793,
+   0.19241284934082512
+  ],
+  "Baseline Lapa ROUGE-2 F1": [
+   0.075234566871649,
+   0.06920684375165631,
+   0.08165859063385046
+  ],
+  "Baseline Lapa ROUGE-L F1": [
+   0.10769638379620557,
+   0.101377035636831,
+   0.11441638229176053
+  ],
+  "Baseline Lapa chrF++": [
+   15.955742835409277,
+   14.808553675768415,
+   17.132512957594596
+  ],
+  "Baseline Lapa BERTScore F1": [
+   0.8646965970958401,
+   0.8630304110818905,
+   0.866350265359188
+  ],
+  "Lapa + LoRA ROUGE-1 F1": [
+   0.44715594989972607,
+   0.41691591156589963,
+   0.4767922342456904
+  ],
+  "Lapa + LoRA ROUGE-2 F1": [
+   0.27640403196453645,
+   0.24787166138636332,
+   0.30732641709021224
+  ],
+  "Lapa + LoRA ROUGE-L F1": [
+   0.29322543010853375,
+   0.2655383711498828,
+   0.3240855787128202
+  ],
+  "Lapa + LoRA chrF++": [
+   46.18351944246652,
+   43.7090403753108,
+   48.87975985823673
+  ],
+  "Lapa + LoRA BERTScore F1": [
+   0.8924228237688763,
+   0.8884960046864355,
+   0.8964984454329922
+  ]
+ },
+ "faithfulness": {
+  "Baseline Lapa Supported sentences (higher is better)": [
+   0.8553106945656822,
+   0.8364537492920998,
+   0.8741365838403145
+  ],
+  "Baseline Lapa Contradicted sentences (lower is better)": [
+   0.0703228810596099,
+   0.05928503025646777,
+   0.08194512472119046
+  ],
+  "Baseline Lapa Numbers found in source (higher is better)": [
+   0.9828110773414904,
+   0.9686017971969433,
+   0.9949458051646941
+  ],
+  "Lapa + LoRA Supported sentences (higher is better)": [
+   0.6815045612397943,
+   0.6554835240123418,
+   0.705487330736129
+  ],
+  "Lapa + LoRA Contradicted sentences (lower is better)": [
+   0.1494353310180793,
+   0.13223141854695006,
+   0.1677984529581168
+  ],
+  "Lapa + LoRA Numbers found in source (higher is better)": [
+   0.9628229954445743,
+   0.9406589820137817,
+   0.9802334162734601
+  ]
+ },
+ "median_words": {
+  "Baseline Lapa": 128.0,
+  "Lapa + LoRA": 800.0,
+  "Reference": 773.0
+ },
+ "capped_outputs": {
+  "Baseline Lapa": 45,
+  "Lapa + LoRA": 73
+ },
+ "by_length": [
+  {
+   "model": "Baseline Lapa",
+   "length": "≤150",
+   "examples": 284,
+   "supported": 0.8943449593607118,
+   "contradicted": 0.04556812231710304,
+   "rouge1": 0.11608778952689448,
+   "label": "n=284"
+  },
+  {
+   "model": "Baseline Lapa",
+   "length": "151–400",
+   "examples": 148,
+   "supported": 0.8384360787514111,
+   "contradicted": 0.08507503015660911,
+   "rouge1": 0.28049925198706743,
+   "label": "n=148"
+  },
+  {
+   "model": "Baseline Lapa",
+   "length": "401–800",
+   "examples": 18,
+   "supported": 0.7521592122600087,
+   "contradicted": 0.13993380295098387,
+   "rouge1": 0.35221374493263785,
+   "label": "n=18"
+  },
+  {
+   "model": "Baseline Lapa",
+   "length": "801–1500",
+   "examples": 5,
+   "supported": 0.6951751207729469,
+   "contradicted": 0.16589573268921093,
+   "rouge1": 0.4895756736032607,
+   "label": "n=5"
+  },
+  {
+   "model": "Baseline Lapa",
+   "length": "1501–3000",
+   "examples": 4,
+   "supported": 0.7586156049882036,
+   "contradicted": 0.113103108553058,
+   "rouge1": 0.12755901613306164,
+   "label": "n=4"
+  },
+  {
+   "model": "Baseline Lapa",
+   "length": ">3000",
+   "examples": 48,
+   "supported": 0.739808545555253,
+   "contradicted": 0.13167812385855865,
+   "rouge1": 0.16517421607255608,
+   "label": "n=48"
+  },
+  {
+   "model": "Lapa + LoRA",
+   "length": "≤150",
+   "examples": 29,
+   "supported": 0.7068281335522715,
+   "contradicted": 0.10789545703338807,
+   "rouge1": 0.2513989676756639,
+   "label": "n=29"
+  },
+  {
+   "model": "Lapa + LoRA",
+   "length": "151–400",
+   "examples": 84,
+   "supported": 0.7187842276849261,
+   "contradicted": 0.1178202685963356,
+   "rouge1": 0.39778776110940256,
+   "label": "n=84"
+  },
+  {
+   "model": "Lapa + LoRA",
+   "length": "401–800",
+   "examples": 141,
+   "supported": 0.7368459034494341,
+   "contradicted": 0.1025552671780095,
+   "rouge1": 0.5866121007709725,
+   "label": "n=141"
+  },
+  {
+   "model": "Lapa + LoRA",
+   "length": "801–1500",
+   "examples": 98,
+   "supported": 0.7267416035817255,
+   "contradicted": 0.12686604008127633,
+   "rouge1": 0.5662732627078437,
+   "label": "n=98"
+  },
+  {
+   "model": "Lapa + LoRA",
+   "length": "1501–3000",
+   "examples": 49,
+   "supported": 0.5525757740001183,
+   "contradicted": 0.27503852214114,
+   "rouge1": 0.37861651398877233,
+   "label": "n=49"
+  },
+  {
+   "model": "Lapa + LoRA",
+   "length": ">3000",
+   "examples": 106,
+   "supported": 0.5891958404400089,
+   "contradicted": 0.21101688514269318,
+   "rouge1": 0.2758870704136925,
+   "label": "n=106"
+  }
+ ],
+ "extractive_median": {
+  "Baseline Lapa": {
+   "coverage": 0.9604989604989606,
+   "density": 5.611111111111111
+  },
+  "Lapa + LoRA": {
+   "coverage": 0.9937467430953622,
+   "density": 95.6004309312904
+  },
+  "Reference": {
+   "coverage": 0.9364406779661016,
+   "density": 12.095846645367413
+  }
+ },
+ "lora_by_copy_quartile": [
+  {
+   "quartile": 1,
+   "examples": 127,
+   "median_density": 32.973684210526315,
+   "supported": 0.6592320775158398,
+   "contradicted": 0.12883881519904042
+  },
+  {
+   "quartile": 2,
+   "examples": 127,
+   "median_density": 73.60021124900977,
+   "supported": 0.6687405789740593,
+   "contradicted": 0.17875616486073204
+  },
+  {
+   "quartile": 3,
+   "examples": 127,
+   "median_density": 125.20348837209302,
+   "supported": 0.6806512486043226,
+   "contradicted": 0.1604162633253176
+  },
+  {
+   "quartile": 4,
+   "examples": 126,
+   "median_density": 291.82576680029473,
+   "supported": 0.7176791793778536,
+   "contradicted": 0.12957368981158543
+  }
+ ]
+}
