@@ -25,6 +25,9 @@ class ModelConfig:
         generation: Default settings used when a request omits generation configuration.
         max_auto_output_tokens: Explicit output safety cap required for automatic generation.
         adapter_path: Optional local directory or Hub identifier of a PEFT adapter for inference.
+        base_url: OpenAI-compatible API root such as http://127.0.0.1:8000/v1, required by the
+            openai backend.
+        model: Served model name sent with each request, required by the openai backend.
     """
 
     model_id: str
@@ -37,9 +40,12 @@ class ModelConfig:
     generation: GenerationConfig = field(default_factory=GenerationConfig)
     max_auto_output_tokens: int | None = None
     adapter_path: str | None = None
+    base_url: str | None = None
+    model: str | None = None
 
     def __post_init__(self) -> None:
-        for name in ("model_id", "backend"):
+        served = ("base_url", "model") if self.backend == "openai" else ()
+        for name in ("model_id", "backend", *served):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a nonempty string")

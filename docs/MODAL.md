@@ -1,0 +1,90 @@
+# Test split inference on Modal
+
+Status on 2026-12-16: smoke runs on one L40S with `ukrscisumm/lapa-12b-ukrscisumm-lora`
+`checkpoint-448`, on test chapter requests from the gold benchmark:
+
+| Engine                  | Requests | Input tokens | Output tokens | Wall time                  | Output tokens/s |
+| ----------------------- | -------- | ------------ | ------------- | -------------------------- | --------------- |
+| Transformers `generate` | 2        | 19 431       | 9 288         | 1 148 s                    | 8               |
+| vLLM 0.35.0, 16 workers | 25       | 472 856      | 73 966        | 936 s with 2.5 min startup | 79              |
+
+The 25 requests were spread over the length range (every 22nd by source length, and the
+median). Six of them, 24 %, stopped at the 8 192 token limit, and they produced two thirds
+of the output tokens. On the two requests run with both engines, greedy outputs diverged
+early: the median request kept a text similarity of 0.93 (1 096 and 1 069 tokens), and the
+shortest, which runs to the limit with both, did not resemble its counterpart.
+
+`scripts/modal/inference.py` produces test predictions with a LoRA adapter from the Hugging
+Face Hub on Modal L40S GPUs (48 GB, native bf16). It does what `scripts/jupiter/evaluate.sh`
+does for predictions on JUPITER, with the same records: each container serves the base
+model and adapter with vLLM, and its workers run `run_inference_shard` for one shard each
+through the `openai` backend of `ukrscisumm.llm`, so the server batches their requests.
+`merge_inference_shards` writes `summaries.jsonl` and `summaries.report.json`. Scoring is
+not part of it.
+
+vLLM and the Transformers backend on JUPITER both decode greedily with the checkpoint's stop
+tokens, but their kernels differ, so outputs can differ in places. Compare models whose
+predictions came from the same engine; `modal-run.json` and each record's `runtime.device`
+(`openai:http://127.0.0.1:8000/v1`) name it.
+
+## One-time setup
+
+```bash
+uv sync --locked                                   # installs the modal client (dev group)
+uv run modal setup                                 # authenticates this machine
+uv run modal secret create huggingface-secret HF_TOKEN=<token with read access to the adapter>
+```
+
+The image is built from `pyproject.toml` and `uv.lock` (`training` extra, without the dev
+group), the package sources and `config/`. vLLM pins its own PyTorch, so it lives in a
+separate environment, `/opt/vllm`, with `vllm==0.35.0` and the locked `transformers==5.23.0`;
+the project environment only talks to it over HTTP. Two volumes are created on first use:
+
+| Volume                 | Mounted at           | Content                                                                    |
+| ---------------------- | -------------------- | -------------------------------------------------------------------------- |
+| `ukrscisumm-inference` | `/vol`               | `data/<release>/<sha256 prefix>/requests.jsonl`, `runs/<run name>/`        |
+| `ukrscisumm-hf-cache`  | `/cache/huggingface` | base checkpoint at the revision of `config/lapa.toml`, and adapter commits |
+
+## Run
+
+```bash
+make modal-evaluate RELEASE_DIR=<release dir> ADAPTER=ukrscisumm/lapa-12b-ukrscisumm-lora \
+  SUBFOLDER=checkpoint-448 LIMIT=4 GPUS=1             # smoke test first
+make modal-evaluate RELEASE_DIR=<release dir> ADAPTER=ukrscisumm/lapa-12b-ukrscisumm-lora \
+  SUBFOLDER=checkpoint-448
+```
+
+The make target calls `uv run modal run scripts/modal/inference.py`; `--help` lists all
+options. Defaults follow `evaluate.sh`: `--prompt-version example-uk-section-summary-v1`,
+`--max-new-tokens 8192`; `GPUS` (`--gpus`, default 4) sets the containers and `WORKERS`
+(`--workers`, default 16) the concurrent requests and shards per container. Steps:
+
+01. Validate the local `test/requests.jsonl` of the release (the first `--limit` requests for a
+    smoke test) and upload it under its SHA-256, so a changed file never mixes with an earlier
+    run.
+02. Download the base checkpoint and the adapter once into the cache volume on a CPU
+    container. The adapter is used from `.../snapshots/<commit>/<subfolder>`, so records name
+    the adapter commit. An adapter whose `adapter_config.json` names another base model or
+    revision is refused.
+03. Start `vllm serve` offline in one L40S container per GPU (base checkpoint at the
+    configured revision, bf16, context 131072, the adapter as `adapter`, seed 2026) and run
+    the workers against it. Containers retry twice; a shard whose record file exists is
+    resumed, so the same command with the same `GPUS` and `WORKERS` continues an interrupted
+    run.
+04. Merge on the volume, write `modal-run.json` (launcher, vLLM settings, release, request
+    hash, base model, adapter repository, revision and path, decoding and the local Git
+    revision, which the containers cannot see), and download the run directory to `outputs/modal/<run name>`
+    (gitignored). The command exits with 1 when a request failed or has no record.
+
+The default run name is `test-<release>-<adapter>[-<subfolder>][-first<limit>]`. Size a
+full run from the `elapsed_seconds` of the smoke records.
+
+## Scoring later
+
+`ukrscisumm evaluate` reads the downloaded run directory like a JUPITER prediction run. Its
+training release check expects `run.json` of the training run in the parent directory of
+`adapter_path`, which `scripts/jupiter/push.sh` does not upload, so predictions made from a
+Hub adapter are refused until that provenance is supplied.
+
+Uploading the test requests sends copyrighted source text to Modal; the downloaded
+summaries stay out of `.artifacts/` and Git.

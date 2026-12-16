@@ -1,4 +1,5 @@
-.PHONY: setup test train train-smoke runs evaluate push hf-login watch jobs jobs-watch
+.PHONY: setup test train train-smoke runs evaluate push hf-login watch jobs jobs-watch \
+	modal-evaluate
 
 setup:
 	uv python install
@@ -7,6 +8,19 @@ setup:
 
 test:
 	uv run --locked pytest
+
+# ---- Modal, from a development machine after uv run modal setup (docs/MODAL.md) ----
+
+# Summarize the test split of a release with a Hugging Face LoRA adapter served by vLLM on L40S
+# GPUs and download the run to outputs/modal/. The same line again resumes an interrupted run.
+#   make modal-evaluate RELEASE_DIR=<dir> ADAPTER=<owner>/<repo> SUBFOLDER=checkpoint-448 LIMIT=4
+# Optional: SUBFOLDER, REVISION, GPUS (default 4), WORKERS (per GPU, default 16), LIMIT, NAME.
+modal-evaluate:
+	uv run --locked modal run scripts/modal/inference.py --release-dir $(RELEASE_DIR) \
+		--adapter-repo $(ADAPTER) $(if $(SUBFOLDER),--adapter-subfolder $(SUBFOLDER)) \
+		$(if $(REVISION),--adapter-revision $(REVISION)) $(if $(GPUS),--gpus $(GPUS)) \
+		$(if $(WORKERS),--workers $(WORKERS)) $(if $(LIMIT),--limit $(LIMIT)) \
+		$(if $(NAME),--run-name $(NAME))
 
 # ---- JUPITER login node, after: source scripts/jupiter/login.sh <project> ----
 

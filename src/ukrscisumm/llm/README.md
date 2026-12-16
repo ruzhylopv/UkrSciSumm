@@ -20,7 +20,8 @@ BF16, SDPA, greedy decoding, and a 256-token output limit.
 Root settings:
 
 - `model_id`: Hub checkpoint ID or local directory; required.
-- `backend`: `huggingface`; currently the only backend.
+- `backend`: `huggingface` (default) loads the checkpoint in process; `openai` sends chat
+  completions to an OpenAI-compatible server, such as vLLM, through `PoliteSession`.
 - `device`: `auto`, `cpu`, `mps`, `cuda`, or `cuda:N`; default `auto`.
 - `dtype`: `auto`, `bfloat16`, or `float32`; default `auto` preserves checkpoint precision.
 - `revision`: optional Hub commit, tag, or branch. Pin a commit for experiments.
@@ -29,6 +30,18 @@ Root settings:
 - `max_auto_output_tokens`: positive output cap required when `max_new_tokens` is
   `None`; the Lapa configuration sets it to 4096.
 - `adapter_path`: optional PEFT LoRA adapter directory or Hub ID; omitted by default.
+- `base_url`: API root such as `http://127.0.0.1:8000/v1`; required by `openai`.
+- `model`: served model name sent with each request, such as the LoRA module name; required
+  by `openai`.
+
+The `openai` backend loads nothing: the server owns weights, chat template and decoding,
+and `model_id`, `revision`, `dtype` and `adapter_path` describe what it was started with,
+reported in `RuntimeInfo` with `openai:<base_url>` as the device. `load()` checks that the
+server lists `model`. Requests send `max_tokens` and `temperature`; with sampling, unset
+`top_p` and `top_k` are sent as 1.0 and 0, as in the Hugging Face backend, so checkpoint
+presets never apply silently. It needs an explicit `max_new_tokens` and offers no token
+counting, so scientific summarization, which budgets tokens, needs the Hugging Face backend.
+`scripts/modal/inference.py` uses it with vLLM ([docs/MODAL.md](../../../docs/MODAL.md)).
 
 Generation settings belong in `[generation]`. Omitted values use
 `max_new_tokens=256` and `temperature=0.0`. Zero temperature selects greedy decoding;

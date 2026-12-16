@@ -312,7 +312,8 @@ def run_inference_shard(job: InferenceJob) -> dict[str, int]:
     """Run one worker's share of the requests and append one record per request.
 
     Worker i takes every request whose position modulo shard_count equals i, so each request
-    belongs to exactly one shard file. The model is loaded once. A request failing source
+    belongs to exactly one shard file. The model is loaded once; a summarizer, which needs the
+    backend's token counter, is created only for scientific summarization. A request failing source
     loading, budgeting, generation, or structured output is recorded as failed and the worker
     continues; a model loading failure stops the worker. Records are flushed one at a time.
     With should_resume, completed requests are skipped, failed ones are retried, and an
@@ -381,7 +382,7 @@ def run_inference_shard(job: InferenceJob) -> dict[str, int]:
     try:
         llm = create_llm(job.model)
         runtime = asdict(llm.load())
-        summarizer = create_summarizer(llm, job.summarization)
+        summarizer = create_summarizer(llm, job.summarization) if prompt_version is None else None
         manifest["runtime"] = runtime
         environment["hardware"] = collect_hardware()
         write_json(manifest_path, manifest)
@@ -392,11 +393,10 @@ def run_inference_shard(job: InferenceJob) -> dict[str, int]:
                 failure = None
                 try:
                     section = build_section(request, job.requests_path.parent)
-                    result = (
-                        summarizer.summarize(section).to_dict()
-                        if prompt_version is None
-                        else summarize_with_prompt(llm, prompt_version, section)
-                    )
+                    if summarizer is not None:
+                        result = summarizer.summarize(section).to_dict()
+                    elif prompt_version is not None:
+                        result = summarize_with_prompt(llm, prompt_version, section)
                 except (SummarizationError, GenerationError, ValueError, OSError) as error:
                     logger.warning(
                         "Request %s failed with %s; see its record",

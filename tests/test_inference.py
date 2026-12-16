@@ -254,6 +254,35 @@ def test_prompt_version_writes_plain_summaries_and_rejects_empty_output(
     assert run_inference_shard(empty) == {"completed": 0, "failed": 7, "skipped": 0}
 
 
+class ServedLLM:
+    """A backend without token counting, like a client of an inference server."""
+
+    def load(self) -> RuntimeInfo:
+        """Report a served runtime."""
+        return RuntimeInfo("served", "openai:http://server/v1", "bfloat16", "test-revision")
+
+    def generate(
+        self, messages: Sequence[Message], config: GenerationConfig | None = None
+    ) -> GenerationResult:
+        """Return a fixed completion."""
+        return GenerationResult("Стислий підсумок.", "served", 40, 3, 256)
+
+
+def test_prompt_version_runs_on_a_backend_without_token_counting(
+    requests_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Create the scientific summarizer, which needs a token counter, only when it is used."""
+    monkeypatch.setattr(inference, "collect_hardware", lambda: {})
+    monkeypatch.setattr(inference, "create_llm", lambda config: ServedLLM())
+    assert run_inference_shard(build_job(requests_path, prompt_version=PROMPT_VERSION)) == {
+        "completed": 6,
+        "failed": 1,
+        "skipped": 0,
+    }
+    with pytest.raises(ValueError, match="TokenCounter"):
+        run_inference_shard(build_job(requests_path, output_dir=requests_path.parent / "science"))
+
+
 def test_merge_reports_missing_shards_and_rejects_foreign_records(
     requests_path: Path, fake_runtime: list[FakeLLM]
 ) -> None:
