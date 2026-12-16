@@ -45,6 +45,7 @@ IDLE_SECONDS = 300
 URL_LABEL = "d"
 SESSION_COOKIE = "demo_session"
 MAX_FORM_BYTES = 4096
+IS_INFERENCE_ENABLED = False
 SUMMARIES_PATH = "/api/summaries"
 MAX_TEXT_BYTES = 1_000_000
 ADAPTER_REPO = "ukrscisumm/lapa-12b-ukrscisumm-lora"
@@ -64,9 +65,10 @@ image = (
 )
 password_secret = modal.Secret.from_name("ukrscisumm-demo", required_keys=["DEMO_PASSWORD"])
 app = modal.App("ukrscisumm-demo", image=image)
+inference_app = modal.App("ukrscisumm-demo-inference")
 
 
-@app.cls(
+@inference_app.cls(
     image=vllm_image,
     gpu=GPU,
     cpu=8,
@@ -114,6 +116,10 @@ class SummaryServer:
         """Stop vLLM with the container."""
         self.server.terminate()
         self.server.wait()
+
+
+if IS_INFERENCE_ENABLED:
+    app.include(inference_app)
 
 
 def start_summaries(text: str) -> dict[str, str]:
@@ -165,6 +171,7 @@ class DemoRequestHandler(SimpleHTTPRequestHandler):
 
     Args:
         password: Shared demo password.
+        is_inference_enabled: Whether to answer requests to the summaries API.
         start_summaries: Queues the summaries of a text and returns one identifier per model.
         fetch_summary: Returns the summary of an identifier, or None while it is not ready.
     """
@@ -173,11 +180,13 @@ class DemoRequestHandler(SimpleHTTPRequestHandler):
         self,
         *args: Any,
         password: str,
+        is_inference_enabled: bool,
         start_summaries: Callable[[str], dict[str, str]],
         fetch_summary: Callable[[str], dict[str, Any] | None],
         **kwargs: Any,
     ) -> None:
         self.password = password
+        self.is_inference_enabled = is_inference_enabled
         self.start_summaries = start_summaries
         self.fetch_summary = fetch_summary
         super().__init__(*args, **kwargs)
@@ -280,14 +289,14 @@ class DemoRequestHandler(SimpleHTTPRequestHandler):
         """
         if not self.is_logged_in():
             return self.send_login_page()
-        if self.path.startswith(f"{SUMMARIES_PATH}/"):
+        if self.is_inference_enabled and self.path.startswith(f"{SUMMARIES_PATH}/"):
             return self.send_summary(self.path.removeprefix(f"{SUMMARIES_PATH}/"))
         return super().send_head()
 
     def do_POST(self) -> None:
         """Queue the summaries of a submitted text, or log in with the submitted password and open
         the site, or show the login page again."""
-        if self.path == SUMMARIES_PATH:
+        if self.is_inference_enabled and self.path == SUMMARIES_PATH:
             response = self.queue_summaries() if self.is_logged_in() else self.send_login_page()
             self.wfile.write(response.read())
             return
@@ -323,6 +332,7 @@ def serve_demo() -> None:
         DemoRequestHandler,
         directory=REMOTE_SITE,
         password=str(config("DEMO_PASSWORD")),
+        is_inference_enabled=IS_INFERENCE_ENABLED,
         start_summaries=start_summaries,
         fetch_summary=fetch_summary,
     )

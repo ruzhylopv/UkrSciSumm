@@ -372,7 +372,8 @@ async function init() {
   bindEvents();
   renderList();
   const [tab, id] = location.hash.slice(1).split("/");
-  showTab(["overview", "results", "examples", "generate"].includes(tab) ? tab : "overview", false);
+  const tabs = $$(".tab:not([hidden])").map((element) => element.dataset.tab);
+  showTab(tabs.includes(tab) ? tab : "overview", false);
   await selectExample(id || state.visible[0]?.id);
   if (tab === "examples") showTab("examples");
 }

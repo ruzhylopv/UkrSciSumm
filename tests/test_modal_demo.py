@@ -54,7 +54,11 @@ def send_request(script: dict[str, Any], tmp_path: Path, queued_texts: list[str]
         return {"finished": SUMMARY, "running": None}[call_id]
 
     def answer(
-        method: str, path: str = "/", cookie: str = "", body: str = ""
+        method: str,
+        path: str = "/",
+        cookie: str = "",
+        body: str = "",
+        is_inference_enabled: bool = True,
     ) -> tuple[HTTPResponse, str]:
         length = len(body.encode())
         head = f"{method} {path} HTTP/1.1\r\nCookie: {cookie}\r\nContent-Length: {length}"
@@ -67,6 +71,7 @@ def send_request(script: dict[str, Any], tmp_path: Path, queued_texts: list[str]
                 None,
                 directory=str(tmp_path),
                 password=PASSWORD,
+                is_inference_enabled=is_inference_enabled,
                 start_summaries=start_summaries,
                 fetch_summary=fetch_summary,
             )
@@ -115,6 +120,17 @@ def test_demo_opens_site_after_login(send_request: RequestSender) -> None:
     response, body = send_request("GET", cookie=cookie)
     assert (response.status, body) == (200, PAGE)
     assert send_request("GET", "/missing.json", cookie)[0].status == 404
+
+
+def test_demo_ignores_summaries_api_while_inference_is_disabled(
+    send_request: RequestSender, cookie: str, queued_texts: list[str]
+) -> None:
+    """Queue no text and find no summary, even for a logged in browser."""
+    response, _ = send_request("POST", SUMMARIES_PATH, cookie, "текст", is_inference_enabled=False)
+    assert response.status == 401
+    path = f"{SUMMARIES_PATH}/finished"
+    assert send_request("GET", path, cookie, is_inference_enabled=False)[0].status == 404
+    assert not queued_texts
 
 
 def test_demo_queues_both_summaries_of_a_text(

@@ -41,7 +41,7 @@ An interactive results site for presenting live. Tabs:
 - **Overview**: headline numbers, funnel and diagrams.
 - **Results**: the slide charts, interactive.
 - **Examples**: all 507 test chapters with the source, the author's summary, the baseline and LoRA side by side.
-- **Try it**: summarizes a pasted text with the baseline and LoRA. It needs the GPU server of `make modal-demo`; with `make demo` it only shows a message.
+- **Try it** (currently hidden, see [docs/MODAL.md](../docs/MODAL.md#live-summaries)): summarizes a pasted text with the baseline and LoRA. It needs the GPU server of `make modal-demo`; with `make demo` it only shows a message.
 
 In Examples, passages of 8 or more words copied from the chapter are highlighted, and clicking one scrolls the source to it. Arrow keys move between examples, `/` focuses the search, and A− / A+ scale the text for the projector. A link such as `#examples/e-e88528e7963d` opens one example directly.
 

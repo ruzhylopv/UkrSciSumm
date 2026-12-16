@@ -123,8 +123,8 @@ summaries stay out of `.artifacts/` and Git.
 
 `scripts/modal/demo.py` serves the built results site of [slides/README.md](../slides/README.md#live-demo)
 at a Modal URL. It hosts `.artifacts/demo-site` unchanged, on one container with 1 CPU core
-and 256 MiB of memory. Its **Try it** page summarizes a pasted text with the base model and with
-the LoRA adapter (see [Live summaries](#live-summaries)).
+and 256 MiB of memory. The **Try it** page, which summarizes a pasted text with the base model and
+with the LoRA adapter, is currently disabled (see [Live summaries](#live-summaries)).
 
 The site shows copyrighted chapters, so every visitor first gets a login page
 (`scripts/modal/login.html`) that asks for one shared password; nothing of the site is sent before
@@ -149,6 +149,12 @@ takes the URL down. The container stops after 5 minutes without requests, and th
 it again, so open the page shortly before presenting.
 
 ### Live summaries
+
+Live summaries are disabled: the Try it tab is hidden, the summaries API is off, and
+`make modal-demo` creates no GPU container and builds no vLLM image. To enable them, set
+`IS_INFERENCE_ENABLED = True` in `scripts/modal/demo.py`, remove `hidden` from the Try it tab in
+`slides/demo/index.html`, and rebuild the site. The rest of this section describes the enabled
+state.
 
 `SummaryServer` in `scripts/modal/demo.py` is one L40S container, at most one at a time, running
 the same `vllm serve` as the test inference; both scripts take it from
