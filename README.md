@@ -11,7 +11,7 @@ Course project in Natural Language Processing, Ukrainian Catholic University, 20
 | Author                                          | Main contribution                                         |
 | ----------------------------------------------- | --------------------------------------------------------- |
 | [Pavlo Ruzhylo](https://github.com/ruzhylopv)   | data pipeline, batch processing, cluster runs, demo       |
-| [Andriy Kryvyi](https://github.com/draklowell)  | data pipeline, harvesting, inference and scoring on Modal |
+| [Andriy Kryvyi](https://github.com/draklowell)  | data pipeline, repo harvesting, inference and scoring on Modal |
 | [Nikita Lenyk](https://github.com/ke1rro)       | Lapa inference, summarization, LoRA and full fine-tuning  |
 | [Taras Kopach](https://github.com/rasthpop)     | dataset release, relevance evaluation                     |
 | [Yustyna Hayevska](https://github.com/hayevska) | faithfulness evaluation                                   |
