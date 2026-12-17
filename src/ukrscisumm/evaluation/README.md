@@ -3,6 +3,7 @@
 Scores model summaries of the test split of a dataset release against the references with
 lemmatized ROUGE-1/2/L, chrF++ and windowed BERTScore. It aggregates them per task with
 clustered bootstrap intervals and compares trained models with the base model baseline.
+A separate check compares the summaries with their source texts (faithfulness).
 The design, refusal rules and reporting protocol are in
 [docs/EVALUATION.md](../../../docs/EVALUATION.md). The dataset release that freezes the
 train, validation and test files is `ukrscisumm.release`, outside this package.
@@ -47,6 +48,26 @@ uv run --no-sync ukrscisumm compare-evaluations --baseline runs/base/evaluation 
 environment and removes it. On JUPITER, scoring runs through the `evaluation` profile of
 `scripts/jupiter/submit.sh` (see `/jupiter-evaluation`).
 
+## Faithfulness
+
+Check the summaries against the source chapters, then compare a trained model with the
+baseline:
+
+```bash
+uv run --no-sync ukrscisumm evaluate-faithfulness --dataset <dir>/<version> \
+  --predictions <prediction run>
+uv run --no-sync ukrscisumm compare-faithfulness --baseline runs/base/faithfulness \
+  --candidate runs/lora/faithfulness --output-dir .artifacts/evaluation-faithfulness/<version>
+```
+
+`numbers` counts summary numbers absent from the source, and `entailment` checks every
+summary sentence with an NLI model; `--metrics` selects one of them. Settings are in
+`config/faithfulness.toml`: the `[entailment]` table holds the NLI checkpoint, chunking,
+threshold, device and batch size, and `[bootstrap]` the interval settings. Results go to
+`<prediction run>/faithfulness/` as `scores.jsonl`, `metrics.json` and `faithfulness.json`,
+without any text. The method and its limits are in
+[docs/EVALUATION.md](../../../docs/EVALUATION.md#faithfulness).
+
 ## Configuration
 
 `config/evaluation.toml`, one table per component. Every option has the default shown;
@@ -73,13 +94,16 @@ evaluations with different hashes.
 
 ## Modules
 
-| Module      | Responsible for                                                                                    |
-| ----------- | -------------------------------------------------------------------------------------------------- |
-| `config`    | pydantic models of the four tables, `load_evaluation_config`, `configuration_hash`                 |
-| `lexical`   | NFC, apostrophe and whitespace normalization; lemma tokens with pymorphy3; ROUGE; chrF++           |
-| `semantic`  | encoder loading, sentence-aligned windows of at most 510 tokens, greedy token matching             |
-| `bootstrap` | clustered percentile bootstrap of means and of paired differences                                  |
-| `scoring`   | prediction and training release checks, per example scores, aggregation, `run_evaluation`, compare |
+| Module         | Responsible for                                                                                    |
+| -------------- | -------------------------------------------------------------------------------------------------- |
+| `config`       | pydantic models of the four tables, `load_evaluation_config`, `configuration_hash`                 |
+| `lexical`      | NFC, apostrophe and whitespace normalization; lemma tokens with pymorphy3; ROUGE; chrF++           |
+| `semantic`     | encoder loading, sentence-aligned windows of at most 510 tokens, greedy token matching             |
+| `bootstrap`    | clustered percentile bootstrap of means and of paired differences                                  |
+| `scoring`      | prediction and training release checks, per example scores, aggregation, `run_evaluation`, compare |
+| `numbers`      | number extraction, canonical forms and lookup in the source                                        |
+| `entailment`   | sentence splitting, source chunks, chunk ranking, NLI verdicts                                     |
+| `faithfulness` | faithfulness configuration, scores, aggregation, `run_faithfulness`, comparison                    |
 
 ## Outputs
 
