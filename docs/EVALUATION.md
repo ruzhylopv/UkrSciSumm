@@ -1,8 +1,9 @@
 # Evaluating UkrSciSumm summaries
 
-Status on 2026-12-10: implemented and tested locally on CPU with synthetic data and a
-tiny encoder; not yet run on JUPITER, and the BERTScore parity check against bert-score
-is still open. Every component below exists in the repository; usage and defaults are in
+Status on 2026-12-17: the base model and the LoRA adapter are scored on the test split of
+`chapter-summary-v1` for relevance and faithfulness; the results are in the
+[project README](../README.md#results). The BERTScore parity check against bert-score is
+still open. Every component below exists in the repository; usage and defaults are in
 `src/ukrscisumm/evaluation/README.md`. Library behaviour marked **verified** was checked on Python
 3.14 with rouge-score 0.1.2, sacrebleu 2.6.0, pymorphy3 2.0.6, pymorphy3-dicts-uk
 2.4.1.1.1663094765 and bert-score 0.3.13 in a scratch environment; the commands and outputs
@@ -98,7 +99,8 @@ rescaling baselines for cs, de, en, es, et, fi, fr, it, lv, pt and zh but not Uk
 models, not absolute values.
 
 None of the five metrics checks faithfulness to the source. A summary with invented
-numbers can score well; see [Limitations](#limitations).
+numbers can score well, so a separate evaluation compares summaries with their source; see
+[Faithfulness](#faithfulness).
 
 ## Components
 
@@ -115,6 +117,7 @@ numbers can score well; see [Limitations](#limitations).
 | BERTScore                  | `ukrscisumm.evaluation.semantic` with transformers                       | existing | per example precision, recall and F1, long texts in windows                                    |
 | Scorer                     | `ukrscisumm.evaluation.scoring`, `ukrscisumm evaluate`                   | existing | validating predictions against the test files, computing scores, writing text-free outputs     |
 | Aggregation and comparison | `ukrscisumm.evaluation.bootstrap`, `ukrscisumm compare-evaluations`      | existing | means with clustered bootstrap intervals; paired differences between a baseline and candidates |
+| Faithfulness               | `ukrscisumm.evaluation.faithfulness`, `numbers`, `entailment`            | existing | comparing summaries with the source chapter: numbers and NLI entailment of every sentence      |
 | Configuration              | `config/evaluation.toml`, `ukrscisumm.evaluation.config`                 | existing | metric settings, encoder checkpoint, bootstrap settings                                        |
 | JUPITER job                | `scripts/jupiter/evaluation.sbatch`, profile `evaluation` in `submit.sh` | existing | scoring on one GPU offline, with a login node preflight                                        |
 | Skills                     | `.claude/skills/evaluation-metrics`, `.claude/skills/jupiter-evaluation` | existing | implementing the code; running the workflow on JUPITER                                         |
@@ -335,6 +338,34 @@ Outputs, all without text:
 - An interval that excludes 0 is reported as such; no further significance claims. With
   five metrics and several tasks, single wins are not evidence on their own.
 
+### Faithfulness
+
+```bash
+uv run ukrscisumm evaluate-faithfulness --dataset <dir>/<version> --predictions <prediction run>
+uv run ukrscisumm compare-faithfulness --baseline <base run>/faithfulness \
+  --candidate <trained run>/faithfulness --output-dir <dir>
+```
+
+It compares each summary with its source text, not with the reference, and is independent of
+`evaluate`: it has its own command, configuration (`config/faithfulness.toml`) and output
+directory, `<prediction run>/faithfulness/`. The release, prediction and training checks are
+those of the scorer.
+
+- **Numbers.** Numbers of the summary are brought to one form (`84,20` and `84.2` match) and
+  looked up in the source. `numbers_precision` is the share found; summaries without numbers
+  are left out of its mean. List numbering is ignored. Number words, derived values and
+  rounding are not recognized.
+- **Entailment.** The source is split into chunks of whole sentences, up to 400 tokens. Each
+  summary sentence is paired with the 3 chunks that share most lemmas with it and scored by
+  `MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7`. A sentence is supported when a
+  chunk entails it with probability of at least 0.5, and contradicted when it is not supported
+  and a chunk contradicts it with at least 0.5. Reported are the mean entailment and the
+  supported and contradicted shares.
+- **Intervals and comparison** use the same clustered bootstrap as the relevance metrics.
+  Comparisons pair the examples for which both models define a score.
+- **Compute.** The NLI model runs on CPU or GPU; device and batch size are outside the
+  configuration hash. `make kaggle-push` scores runs on a Kaggle GPU.
+
 ### Configuration
 
 `config/evaluation.toml`, loaded into pydantic models; one table per component:
@@ -415,8 +446,9 @@ the test set freeze are chosen when the workflow runs and recorded in its report
 
 ## Limitations
 
-- No faithfulness or factuality metric; numbers and claims are not checked against the
-  source.
+- The NLI model is not validated on scientific Ukrainian. It labels 17 % of the sentences as
+  contradicted even in LoRA summaries that are 99 % copied from the source, so the supported
+  and contradicted shares are not exact error rates. Long summaries also score lower.
 - Lemmas come from the first parse without context; homonyms and unknown terms are
   lemmatized inconsistently. chrF++ bounds the effect but does not remove it.
 - References are author-written autoreferat text. Autoreferat conclusions often copy the
